@@ -39,7 +39,7 @@ import {
 
 @Controller('jobs')
 export class JobsController {
-  constructor(private readonly jobsService: JobsService) {}
+  constructor(private readonly jobsService: JobsService) { }
 
   @Post()
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -56,13 +56,6 @@ export class JobsController {
   @Roles('RECRUITER')
   async getRecruiterJobs(@Req() req: AuthenticatedRequest) {
     return this.jobsService.getRecruiterJobs(req.user.userId);
-  }
-
-  @Get('recruiter/bookmarks')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('RECRUITER')
-  async getBookmarks(@Req() req: AuthenticatedRequest) {
-    return this.jobsService.getBookmarks(req.user.userId);
   }
 
   @Get('applications/me')
@@ -293,24 +286,6 @@ export class JobsController {
       jobId,
       applicationId,
       noteId,
-      req.user.userId,
-    );
-  }
-
-  /**
-   * Candidate Bookmarks
-   */
-  @Post(':jobId/applications/:applicationId/bookmark')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('RECRUITER')
-  async toggleBookmark(
-    @Req() req: AuthenticatedRequest,
-    @Param('jobId') jobId: string,
-    @Param('applicationId') applicationId: string,
-  ) {
-    return this.jobsService.toggleBookmark(
-      jobId,
-      applicationId,
       req.user.userId,
     );
   }

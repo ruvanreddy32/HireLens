@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { JobsController } from './jobs.controller';
 import { JobsService } from './jobs.service';
-import { PrismaService } from 'src/prisma/prisma.service';
 import { BullModule } from '@nestjs/bullmq';
 @Module({
   imports: [
@@ -10,6 +9,6 @@ import { BullModule } from '@nestjs/bullmq';
     }),
   ],
   controllers: [JobsController],
-  providers: [JobsService, PrismaService],
+  providers: [JobsService],
 })
 export class JobsModule {}

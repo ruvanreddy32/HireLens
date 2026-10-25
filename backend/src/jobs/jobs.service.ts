@@ -84,7 +84,6 @@ export class JobsService {
     jobId: string,
     user: {
       userId: string;
-      email: string;
       role: string;
     },
   ) {
@@ -206,14 +205,7 @@ export class JobsService {
     });
   }
 
-  /**
-   * Apply to Job:
-   * Supports two paths:
-   * 1. resumeId provided: checks if resume is pre-parsed in Resume Manager -> scoreCandidate (score-only).
-   *    If not yet parsed, fallback to streaming PDF from storage -> parseAndScore.
-   * 2. file provided: uploads fresh PDF to storage -> parseAndScore.
-   * Always persists scores and full evaluation inside parsedInfo.
-   */
+  //can apply either with resume file or with resumeId i.e already loaded resumes
   async applyToJob(
     jobId: string,
     applicantId: string,
@@ -377,7 +369,7 @@ export class JobsService {
   }
 
   /**
-   * Get all applications for a job (Recruiter view with notes & bookmark status)
+   * Get all applications for a job (Recruiter view with notes)
    */
   async getJobApplications(jobId: string, recruiterId: string) {
     const job = await this.prisma.job.findUnique({ where: { id: jobId } });
@@ -396,13 +388,11 @@ export class JobsService {
             id: true,
             name: true,
             email: true,
+            githubProfile: true,
           },
         },
         notes: {
           orderBy: { createdAt: 'desc' },
-        },
-        bookmarks: {
-          where: { recruiterId },
         },
       },
       orderBy: {
@@ -438,14 +428,12 @@ export class JobsService {
             id: true,
             name: true,
             email: true,
+            githubProfile: true,
           },
         },
         resume: true,
         notes: {
           orderBy: { createdAt: 'desc' },
-        },
-        bookmarks: {
-          where: { recruiterId },
         },
       },
     });
@@ -457,9 +445,7 @@ export class JobsService {
     return application;
   }
 
-  /**
-   * Stream or generate pre-signed URL for candidate resume PDF
-   */
+  //to view original resume pdf 
   async getApplicationResume(
     jobId: string,
     applicationId: string,
@@ -494,16 +480,23 @@ export class JobsService {
     return { stream, isS3: false, fileName };
   }
 
-  /**
-   * Change application status (Recruiter)
-   */
   async changeStatus(
     jobId: string,
     applicationId: string,
     status: ApplicationStatus,
     recruiterId: string,
   ) {
-    await this.getApplicationById(recruiterId, jobId, applicationId);
+      const application = await this.prisma.jobApplication.findFirst({
+        where: {
+          id: applicationId,
+          jobId,
+          job: { recruiterId },
+        },
+        select: { id: true },
+      });
+      if (!application) {
+        throw new NotFoundException('Application not found or unauthorized');
+      }
 
     return this.prisma.jobApplication.update({
       where: { id: applicationId },
@@ -511,19 +504,26 @@ export class JobsService {
     });
   }
 
-  /**
-   * Candidate Notes: Add note (Recruiter)
-   */
   async addCandidateNote(
     jobId: string,
     applicationId: string,
     recruiterId: string,
     noteText: string,
   ) {
-    await this.getApplicationById(recruiterId, jobId, applicationId);
-
+    const application = await this.prisma.jobApplication.findFirst({
+      where: {
+        id: applicationId,
+        jobId,
+        job: { recruiterId },
+      },
+      select: { id: true },
+    });
+    if (!application) {
+      throw new NotFoundException('Application not found or unauthorized');
+    }
     const recruiter = await this.prisma.user.findUnique({
       where: { id: recruiterId },
+      select: { name: true },
     });
 
     return this.prisma.applicationNote.create({
@@ -536,37 +536,26 @@ export class JobsService {
     });
   }
 
-  /**
-   * Candidate Notes: Get notes for application
-   */
   async getCandidateNotes(
     jobId: string,
     applicationId: string,
     recruiterId: string,
   ) {
-    await this.getApplicationById(recruiterId, jobId, applicationId);
-
-    return this.prisma.applicationNote.findMany({
-      where: { applicationId },
-      orderBy: { createdAt: 'desc' },
-    });
+    const application=  await this.getApplicationById(recruiterId, jobId, applicationId);
+    return application.notes;
   }
 
-  /**
-   * Candidate Notes: Delete note
-   */
+
   async deleteCandidateNote(
     jobId: string,
     applicationId: string,
     noteId: string,
     recruiterId: string,
   ) {
-    await this.getApplicationById(recruiterId, jobId, applicationId);
-
     const note = await this.prisma.applicationNote.findUnique({
       where: { id: noteId },
     });
-    if (!note) {
+    if (!note || note.applicationId!=applicationId) {
       throw new NotFoundException('Note not found');
     }
     if (note.authorId !== recruiterId) {
@@ -576,55 +565,6 @@ export class JobsService {
     return this.prisma.applicationNote.delete({ where: { id: noteId } });
   }
 
-  /**
-   * Candidate Bookmarks: Toggle bookmark state
-   */
-  async toggleBookmark(
-    jobId: string,
-    applicationId: string,
-    recruiterId: string,
-  ) {
-    await this.getApplicationById(recruiterId, jobId, applicationId);
-
-    const existing = await this.prisma.candidateBookmark.findUnique({
-      where: {
-        recruiterId_applicationId: {
-          recruiterId,
-          applicationId,
-        },
-      },
-    });
-
-    if (existing) {
-      await this.prisma.candidateBookmark.delete({
-        where: { id: existing.id },
-      });
-      return { bookmarked: false, applicationId };
-    } else {
-      await this.prisma.candidateBookmark.create({
-        data: {
-          recruiterId,
-          applicationId,
-        },
-      });
-      return { bookmarked: true, applicationId };
-    }
-  }
-
-  /**
-   * Candidate Bookmarks: Get all bookmarked application IDs for a recruiter
-   */
-  async getBookmarks(recruiterId: string) {
-    const bookmarks = await this.prisma.candidateBookmark.findMany({
-      where: { recruiterId },
-      select: { applicationId: true },
-    });
-    return bookmarks.map((b) => b.applicationId);
-  }
-
-  /**
-   * Get applications for logged-in job seeker
-   */
   async getMyApplications(applicantId: string) {
     return this.prisma.jobApplication.findMany({
       where: {
