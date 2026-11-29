@@ -6,6 +6,7 @@ import { MlModule } from './ml/ml.module';
 import { StorageModule } from './storage/storage.module';
 import { ResumesModule } from './resumes/resumes.module';
 import { BullModule } from '@nestjs/bullmq';
+import 'dotenv/config';
 
 @Module({
   imports: [

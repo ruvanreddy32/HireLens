@@ -70,23 +70,20 @@ export class ResumesService {
         parsedData: undefined,
       },
     });
-    await this.resumeQueue.add(
-      'parse-resume',
-      {
+    try {
+      await this.resumeQueue.add('parse-resume', {
         resumeId: resume.id,
         fileKey: stored.fileKey,
         originalName: stored.fileName,
-      },
-      {
-        attempts: 3,
-        backoff: {
-          type: 'exponential',
-          delay: 1000,
-        },
-        removeOnComplete: true,
-        removeOnFail: false, //because dlq can be inspected
-      },
-    );
+      });
+    } catch (err) {
+      await this.prisma.resume
+        .delete({ where: { id: resume.id } })
+        .catch(() => null);
+      await this.storage.deleteFile(stored.fileKey).catch(() => null);
+      throw err;
+    }
+
     this.logger.log(`Resume queued for parsing: ${resume.id}`);
     return resume;
   }

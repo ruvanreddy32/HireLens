@@ -293,26 +293,25 @@ export class JobsService {
     });
 
     // 2. Queue background evaluation via BullMQ
-    await this.resumeQueue.add(
-      'score-application',
-      {
+    try {
+      await this.resumeQueue.add('score-application', {
         applicationId: application.id,
         jobId,
         applicantId,
         resumeId: targetResumeId,
         fileKey: targetFileKey,
         fileName: resumeFileName,
-      },
-      {
-        attempts: 3,
-        backoff: {
-          type: 'exponential',
-          delay: 1000,
-        },
-        removeOnComplete: true,
-        removeOnFail: false,
-      },
-    );
+      });
+    } catch (err) {
+      await this.prisma.jobApplication
+        .delete({ where: { id: application.id } })
+        .catch(() => null);
+      // Only delete the file if it was a fresh upload (not an existing saved Resume)
+      if (!targetResumeId && targetFileKey) {
+        await this.storage.deleteFile(targetFileKey).catch(() => null);
+      }
+      throw err;
+    }
 
     this.logger.log(
       `Application ${application.id} queued for background evaluation`,

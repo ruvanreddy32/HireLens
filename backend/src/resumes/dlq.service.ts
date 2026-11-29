@@ -1,6 +1,8 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ApplicationStatus } from '@prisma/client';
 import { Queue } from 'bullmq';
+import { error } from 'console';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 @Injectable()
@@ -43,40 +45,39 @@ export class DlqService {
       breakdown: { waiting, failed, completed },
     };
   }
-  async retryJob(dlqJobId: string) {
-    const dlqJob = await this.dlqQueue.getJob(dlqJobId);
-    if (!dlqJob) {
+  async retryJob(dlqJobId:string){
+    const dlqJob=await this.dlqQueue.getJob(dlqJobId);
+    if(!dlqJob){
       throw new NotFoundException(`dlq job ${dlqJobId} not found`);
     }
-    const data = dlqJob.data;
-    await this.prisma.resume.update({
-      where: { id: data.resumeId },
-      data: { parseStatus: 'PROCESSING' },
-    });
+    const {jobName,jobData} = dlqJob.data||{};
+    if(!jobData || !jobName){
+      throw new BadRequestException(`dlq job ${dlqJobId} is missing job details`);
+    }
+    if(jobName=== 'parse-resume'){
+      await this.prisma.resume.update({
+        where:{id:jobData.resumeId},
+        data:{parseStatus:'processing'},
+      });
+    }
+    if(jobName==='score-application'){
+      await this.prisma.jobApplication.update({
+        where:{id:jobData.applicationId},
+        data:{status:ApplicationStatus.PROCESSING},
+      });
+    }
+    else{
+      throw new BadRequestException(`upsupported dlq jobname :${jobName}`);
+    }
+    const newJob=await this.processingQueue.add(jobName,jobData);
 
-    const newJob = await this.processingQueue.add(
-      'resume-processing',
-      {
-        resumeId: data.resumeId,
-        fileKey: data.fileKey,
-        originalName: data.originalName,
-      },
-      {
-        attempts: 3,
-        backoff: {
-          type: 'exponential',
-          delay: 1000,
-        },
-        removeOnComplete: true,
-        removeOnFail: false,
-      },
-    );
     await dlqJob.remove();
-    this.logger.log(`retried job ${dlqJobId} and moved to processing queue`);
+    this.logger.log(`Retried DLQ job ${dlqJobId} (${jobName}) -> ${newJob.id}`);
     return {
-      retryCount: newJob.attemptsMade,
+      jobName,
       newJobId: newJob.id,
     };
+
   }
 
   async retryAll() {

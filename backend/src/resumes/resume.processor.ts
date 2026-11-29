@@ -11,7 +11,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { StorageService } from 'src/storage/storage.service';
 import { ApplicationStatus } from '@prisma/client';
 
-@Processor('resume-processing')
+@Processor('resume-processing',{concurrency:5})
 export class ResumeProcessor extends WorkerHost {
   private readonly logger = new Logger(ResumeProcessor.name);
 
@@ -70,6 +70,10 @@ export class ResumeProcessor extends WorkerHost {
       where: { id: resumeId },
       select: { user: { select: { githubProfile: true } } },
     });
+    if(!resumeRecord){
+      this.logger.warn(`Skipping parse for deleted resume ${resumeId}`);
+      return { skipped: true };
+    }
     if (resumeRecord?.user?.githubProfile) {
       parsedData.github_telemetry = resumeRecord.user.githubProfile;
     }
@@ -118,6 +122,12 @@ export class ResumeProcessor extends WorkerHost {
     if (!jobRecord) {
       throw new Error(`Job ${jobId} not found`);
     }
+    if (application.status !== ApplicationStatus.PROCESSING) {
+      this.logger.warn(
+        `Skipping application ${applicationId}: status is already ${application.status}`,
+      );
+      return { skipped: true };
+    }
 
     const githubProfile = application.applicant?.githubProfile;
     const jdProfile = this.ml.jobToJdProfile(jobRecord);
@@ -130,6 +140,7 @@ export class ResumeProcessor extends WorkerHost {
         where: { id: resumeId },
       });
       if (
+        resume?.parseStatus === 'COMPLETED' &&
         resume?.parsedData &&
         typeof resume.parsedData === 'object' &&
         Object.keys(resume.parsedData as object).length > 0 &&
@@ -203,8 +214,9 @@ export class ResumeProcessor extends WorkerHost {
       (application.parsedInfo as Record<string, any>) || {};
 
     // 4. Update application status to APPLIED with scores
-    await this.prisma.jobApplication.update({
-      where: { id: applicationId },
+    // used updatemany just because , if used update we will have to handle the retry using try catch and updatmany error handling is done by count
+    const result=await this.prisma.jobApplication.updateMany({
+      where: { id: applicationId,status:ApplicationStatus.PROCESSING },
       data: {
         status: ApplicationStatus.APPLIED,
         skillsScore,
@@ -224,6 +236,12 @@ export class ResumeProcessor extends WorkerHost {
         },
       },
     });
+    if(result.count===0){
+      this.logger.warn(
+        `Application ${applicationId} changed status during processing; score update skipped`,
+      );
+      return { skipped: true };
+    }
 
     this.logger.log(
       `Application ${applicationId} successfully scored and transitioned to APPLIED`,
@@ -242,37 +260,52 @@ export class ResumeProcessor extends WorkerHost {
       );
 
       // Route failed job to DLQ
-      await this.dlqQueue.add(
-        'dlq-letter-resume',
-        {
-          originalJobId: job.id,
-          jobName: job.name,
-          jobData: job.data,
-          failedReason: error.message,
-          stackTrace: error.stack,
-          failedAt: new Date().toISOString(),
-        },
-        { removeOnComplete: true, removeOnFail: false },
-      );
+      try {
+        await this.dlqQueue.add(
+          'dlq-letter-resume',
+          {
+            originalJobId: job.id,
+            jobName: job.name,
+            jobData: job.data,
+            failedReason: error.message,
+            stackTrace: error.stack,
+            failedAt: new Date().toISOString(),
+          },
+          { removeOnComplete: true, removeOnFail: false },
+        );
+      } catch (dlqErr: any) {
+        this.logger.error(`Failed to push job ${job.id} to DLQ: ${dlqErr.message}`);
+      }
 
       // Handle fallback database updates depending on job type
       if (job.name === 'score-application') {
-        await this.prisma.jobApplication
-          .update({
+        try {
+          const existingApp = await this.prisma.jobApplication.findUnique({
             where: { id: job.data.applicationId },
-            data: {
-              status: ApplicationStatus.APPLIED,
-              parsedInfo: {
-                scoringError: error.message,
-                failedAt: new Date().toISOString(),
+            select: { parsedInfo: true, status: true },
+          });
+          if (existingApp && existingApp.status === ApplicationStatus.PROCESSING) {
+            const prevInfo = (existingApp.parsedInfo as Record<string, any>) || {};
+            await this.prisma.jobApplication.updateMany({
+              where: {
+                id: job.data.applicationId,
+                status: ApplicationStatus.PROCESSING,
               },
-            },
-          })
-          .catch((e) =>
-            this.logger.warn(
-              `Failed to update application fallback status: ${e.message}`,
-            ),
+              data: {
+                status: ApplicationStatus.APPLIED,
+                parsedInfo: {
+                  ...prevInfo,
+                  scoringError: error.message,
+                  failedAt: new Date().toISOString(),
+                },
+              },
+            });
+          }
+        } catch (e: any) {
+          this.logger.warn(
+            `Failed to update application fallback status: ${e.message}`,
           );
+        }
       } else {
         await this.prisma.resume
           .update({
