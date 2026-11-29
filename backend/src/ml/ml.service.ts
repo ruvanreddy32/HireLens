@@ -40,18 +40,6 @@ export class MlService {
     });
   }
 
-  // Parse resume PDF and compute 4-pillar scores in a single request
-  async parseAndScore(
-    fileBuffer: Buffer,
-    fileName: string,
-    jdProfile: JobDescriptionProfile,
-  ): Promise<any> {
-    const formData = new FormData();
-    formData.append('file', new Blob([new Uint8Array(fileBuffer)], { type: 'application/pdf' }), fileName);
-    formData.append('jd_profile', JSON.stringify(jdProfile));
-    return this.sendRequest('/api/v1/parse-and-score', { method: 'POST', body: formData });
-  }
-
   // Convert Prisma Job record to JobDescriptionProfile expected by ML service
   jobToJdProfile(job: {
     title: string;

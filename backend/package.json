@@ -18,8 +18,12 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
-    "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "test:load": "k6 run ../tests/k6/05_system_composite_load.js",
+    "test:load:auth": "k6 run ../tests/k6/01_auth_load.js",
+    "test:load:jobs": "k6 run ../tests/k6/02_jobs_read_load.js",
+    "test:load:recruiter": "k6 run ../tests/k6/03_recruiter_pipeline_load.js",
+    "test:load:ml": "k6 run ../tests/k6/04_ml_scoring_load.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1146.0",
@@ -32,7 +36,6 @@
     "@nestjs/platform-express": "^11.0.11",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
-    "@types/pg": "^8.23.1",
     "bcrypt": "^6.0.0",
     "bullmq": "^6.3.11",
     "ioredis": "^6.0.0",
@@ -52,6 +55,7 @@
     "@types/multer": "^2.2.0",
     "@types/node": "^22.13.9",
     "@types/passport-jwt": "^4.0.1",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^6.0.2",
     "@typescript-eslint/eslint-plugin": "^8.26.0",
     "@typescript-eslint/parser": "^8.26.0",

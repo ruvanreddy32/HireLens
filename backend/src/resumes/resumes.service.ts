@@ -22,9 +22,7 @@ export class ResumesService {
     private readonly storage: StorageService,
   ) {}
 
-  /**
-   * Upload & parse a new resume variant (Max 5 per user)
-   */
+  //to upload and parse a new resume variant (Max 5 per user)
   async uploadResume(
     userId: string,
     file: Express.Multer.File,
@@ -56,9 +54,7 @@ export class ResumesService {
       });
     }
 
-    const title =
-      data?.title?.trim() ||
-      file.originalname.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+    const title =data?.title?.trim() || file.originalname;
 
     const resume = await this.prisma.resume.create({
       data: {
@@ -88,16 +84,14 @@ export class ResumesService {
           delay: 1000,
         },
         removeOnComplete: true,
-        removeOnFail: false,
+        removeOnFail: false, //because dlq can be inspected
       },
     );
     this.logger.log(`Resume queued for parsing: ${resume.id}`);
     return resume;
   }
 
-  /**
-   * Get all resumes for job seeker
-   */
+  //to get all resumes of a job seeker
   async getUserResumes(userId: string) {
     return this.prisma.resume.findMany({
       where: { userId },
@@ -105,9 +99,7 @@ export class ResumesService {
     });
   }
 
-  /**
-   * Set a resume as primary
-   */
+
   async setPrimaryResume(resumeId: string, userId: string) {
     const resume = await this.prisma.resume.findUnique({
       where: { id: resumeId },
@@ -131,9 +123,6 @@ export class ResumesService {
     });
   }
 
-  /**
-   * Delete a resume
-   */
   async deleteResume(resumeId: string, userId: string) {
     const resume = await this.prisma.resume.findUnique({
       where: { id: resumeId },
@@ -169,9 +158,7 @@ export class ResumesService {
     return { success: true, message: 'Resume deleted successfully' };
   }
 
-  /**
-   * Stream or generate pre-signed URL for resume PDF
-   */
+  // returns resume pdf
   async getResumeFile(resumeId: string, userId: string) {
     const resume = await this.prisma.resume.findUnique({
       where: { id: resumeId },

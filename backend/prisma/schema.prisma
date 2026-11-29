@@ -31,13 +31,13 @@ model User {
   password     String
   role         Role
   refreshToken String?
+  githubProfile Json?
   createdAt    DateTime          @default(now())
   updatedAt    DateTime          @updatedAt
   applications JobApplication[]
   jobs         Job[]
   resumes      Resume[]
   notesWritten ApplicationNote[]
-  bookmarks    CandidateBookmark[]
 }
 
 enum JobStatus {
@@ -111,7 +111,6 @@ model JobApplication {
   applicant         User              @relation(fields: [applicantId], references: [id], onDelete: Cascade)
   resume            Resume?           @relation(fields: [resumeId], references: [id], onDelete: SetNull)
   notes             ApplicationNote[]
-  bookmarks         CandidateBookmark[]
 
   @@unique([jobId, applicantId])
   @@index([applicantId])
@@ -153,18 +152,4 @@ model ApplicationNote {
 
   @@index([applicationId])
   @@index([authorId])
-}
-
-model CandidateBookmark {
-  id            String         @id @default(uuid())
-  recruiterId   String
-  applicationId String
-  createdAt     DateTime       @default(now())
-
-  recruiter     User           @relation(fields: [recruiterId], references: [id], onDelete: Cascade)
-  application   JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-
-  @@unique([recruiterId, applicationId])
-  @@index([recruiterId])
-  @@index([applicationId])
 }

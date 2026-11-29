@@ -24,11 +24,23 @@ export class ResumeProcessor extends WorkerHost {
     super();
   }
 
+  private async streamToBuffer(fileKey: string): Promise<Buffer> {
+    const fileStream = await this.storage.getFileStream(fileKey);
+    const chunks: Buffer[] = [];
+    for await (const chunk of fileStream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+  }
+
   async process(job: Job<any>): Promise<any> {
     if (job.name === 'score-application') {
       return this.processApplication(job);
     }
-    return this.processResume(job);
+    if (job.name === 'parse-resume') {
+      return this.processResume(job);
+    }
+    throw new Error(`Unknown job name: ${job.name}`);
   }
 
   /**
@@ -42,12 +54,7 @@ export class ResumeProcessor extends WorkerHost {
       `Processing resume parse job ${job.id} for resume ${resumeId} (Attempt ${job.attemptsMade + 1})`,
     );
 
-    const fileStream = await this.storage.getFileStream(fileKey);
-    const chunks: Buffer[] = [];
-    for await (const chunk of fileStream) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    }
-    const buffer = Buffer.concat(chunks);
+    const buffer = await this.streamToBuffer(fileKey);
 
     const parsed = await this.ml.parseResume(buffer, originalName);
     if (!parsed || parsed.status === 'error') {
@@ -56,7 +63,16 @@ export class ResumeProcessor extends WorkerHost {
       throw new Error(`Parse failed for resume ${resumeId}: ${errorMsg}`);
     }
 
-    const parsedData = parsed?.candidate || parsed;
+    const parsedData = (parsed?.candidate || parsed) as Record<string, any>;
+
+    // If candidate already has verified GitHub telemetry, attach to new resume
+    const resumeRecord = await this.prisma.resume.findUnique({
+      where: { id: resumeId },
+      select: { user: { select: { githubProfile: true } } },
+    });
+    if (resumeRecord?.user?.githubProfile) {
+      parsedData.github_telemetry = resumeRecord.user.githubProfile;
+    }
 
     await this.prisma.resume.update({
       where: { id: resumeId },
@@ -89,7 +105,10 @@ export class ResumeProcessor extends WorkerHost {
     );
 
     const [application, jobRecord] = await Promise.all([
-      this.prisma.jobApplication.findUnique({ where: { id: applicationId } }),
+      this.prisma.jobApplication.findUnique({
+        where: { id: applicationId },
+        include: { applicant: { select: { githubProfile: true } } },
+      }),
       this.prisma.job.findUnique({ where: { id: jobId } }),
     ]);
 
@@ -100,6 +119,7 @@ export class ResumeProcessor extends WorkerHost {
       throw new Error(`Job ${jobId} not found`);
     }
 
+    const githubProfile = application.applicant?.githubProfile;
     const jdProfile = this.ml.jobToJdProfile(jobRecord);
     let parsedCandidate: any = null;
     let evaluation: any = null;
@@ -115,7 +135,10 @@ export class ResumeProcessor extends WorkerHost {
         Object.keys(resume.parsedData as object).length > 0 &&
         (resume.parsedData as any).status !== 'error'
       ) {
-        parsedCandidate = resume.parsedData;
+        parsedCandidate = { ...(resume.parsedData as object) };
+        if (githubProfile && !parsedCandidate.github_telemetry) {
+          parsedCandidate.github_telemetry = githubProfile;
+        }
         try {
           evaluation = await this.ml.scoreCandidate(parsedCandidate, jdProfile);
         } catch (err: any) {
@@ -126,24 +149,22 @@ export class ResumeProcessor extends WorkerHost {
       }
     }
 
-    // 2. If not yet evaluated, stream file & parseAndScore
+    // 2. If not yet evaluated, stream file & parse and score
     if (!evaluation) {
-      const fileStream = await this.storage.getFileStream(fileKey);
-      const chunks: Buffer[] = [];
-      for await (const chunk of fileStream) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
-      const buffer = Buffer.concat(chunks);
+      const buffer = await this.streamToBuffer(fileKey);
 
-      const mlResult = await this.ml.parseAndScore(buffer, fileName, jdProfile);
-      if (!mlResult || mlResult.status === 'error') {
+      const parseRes = await this.ml.parseResume(buffer, fileName);
+      if (!parseRes || parseRes.status === 'error') {
         throw new Error(
-          `ML parse-and-score failed: ${mlResult?.message || 'Empty response'}`,
+          `ML parse failed: ${parseRes?.message || 'Empty response'}`,
         );
       }
 
-      evaluation = mlResult?.evaluation || null;
-      parsedCandidate = mlResult?.parsed_resume || null;
+      parsedCandidate = (parseRes?.candidate || parseRes) as Record<string, any>;
+      if (githubProfile) {
+        parsedCandidate.github_telemetry = githubProfile;
+      }
+      evaluation = await this.ml.scoreCandidate(parsedCandidate, jdProfile);
 
       // Backfill resume parsed data if linked
       if (resumeId && parsedCandidate) {
@@ -195,6 +216,10 @@ export class ResumeProcessor extends WorkerHost {
         parsedInfo: {
           ...existingParsed,
           ...(parsedCandidate || {}),
+          github_telemetry:
+            parsedCandidate?.github_telemetry ||
+            githubProfile ||
+            null,
           evaluation: evaluation || null,
         },
       },

@@ -17,7 +17,7 @@ import { DlqService } from './dlq.service';
     MlModule,
   ],
   controllers: [ResumesController, AdminDlqController],
-  providers: [ResumesService, PrismaService, ResumeProcessor, DlqService],
+  providers: [ResumesService, ResumeProcessor, DlqService],
   exports: [ResumesService, DlqService],
 })
 export class ResumesModule {}
