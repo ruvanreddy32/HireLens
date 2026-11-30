@@ -471,12 +471,12 @@ export class JobsService {
       return { presignedUrl, isS3: true, fileName };
     }
 
-    if (!this.storage.fileExists(fileKey)) {
+    if (! await this.storage.fileExists(fileKey)) {
       throw new NotFoundException('Resume document file not found on storage');
     }
 
     const stream = await this.storage.getFileStream(fileKey);
-    return { stream, isS3: false, fileName };
+    return { stream, fileName };
   }
 
   async changeStatus(
@@ -491,10 +491,20 @@ export class JobsService {
           jobId,
           job: { recruiterId },
         },
-        select: { id: true },
+        select: { id: true,status:true },
       });
       if (!application) {
         throw new NotFoundException('Application not found or unauthorized');
+      }
+      if (application.status === ApplicationStatus.WITHDRAWN) {
+        throw new BadRequestException(
+          'Cannot update status of a withdrawn application',
+        );
+      }
+      if (application.status === ApplicationStatus.PROCESSING) {
+        throw new BadRequestException(
+          'Application is still being scored. Please wait a moment.',
+        );
       }
 
     return this.prisma.jobApplication.update({

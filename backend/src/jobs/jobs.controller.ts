@@ -210,18 +210,13 @@ export class JobsController {
   async getApplicationResume(
     @Req() req: AuthenticatedRequest,
     @Param('jobId') jobId: string,
-    @Param('applicationId') applicationId: string,
-    @Res() res: Response,
+    @Param(new ZodValidationPipe(applicationParamsSchema)) params: applicationParamsInput, @Res() res: Response,
   ) {
     const result = await this.jobsService.getApplicationResume(
-      jobId,
-      applicationId,
+      params.jobId,
+      params.applicationId,
       req.user.userId,
     );
-
-    if (result.isS3 && result.presignedUrl) {
-      return res.redirect(result.presignedUrl);
-    }
 
     if (!result.stream) {
       throw new BadRequestException('Resume file stream is not available');

@@ -178,7 +178,7 @@ export class ResumesService {
       return { presignedUrl, isS3: true, fileName: resume.fileName };
     }
 
-    if (!this.storage.fileExists(resume.fileKey)) {
+    if (!await this.storage.fileExists(resume.fileKey)) {
       throw new NotFoundException('Resume file not found in storage');
     }
 
