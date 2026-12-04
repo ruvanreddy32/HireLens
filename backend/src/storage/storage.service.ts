@@ -7,6 +7,7 @@ import {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
+  NoSuchKey,
   DeleteObjectCommand,
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
@@ -222,12 +223,14 @@ export class StorageService {
    */
   async getFileStream(fileKey: string): Promise<Readable> {
     if (this.isS3Enabled && this.s3Client && this.bucket) {
-      const response = await this.s3Client.send(
-        new GetObjectCommand({
-          Bucket: this.bucket,
-          Key: fileKey,
-        }),
-      );
+      const response = await this.s3Client
+        .send(new GetObjectCommand({ Bucket: this.bucket, Key: fileKey }))
+        .catch((error: unknown) => {
+          if (error instanceof NoSuchKey) {
+            throw new NotFoundException('Resume file not found');
+          }
+          throw error;
+        });
 
       if (!response.Body) {
         throw new NotFoundException(

@@ -14,7 +14,17 @@ import 'dotenv/config';
       connection: {
         host: process.env.REDIS_HOST || 'localhost',
         port: parseInt(process.env.REDIS_PORT || '6379', 10),
+        maxRetriesPerRequest: null,
       },
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: {
+          type: 'exponential',
+          delay: 1000,
+        },
+        removeOnComplete: true,
+        removeOnFail: true,
+      }
     }),
     AuthModule,
     PrismaModule,
@@ -26,4 +36,4 @@ import 'dotenv/config';
   controllers: [],
   providers: [],
 })
-export class AppModule {}
+export class AppModule { }

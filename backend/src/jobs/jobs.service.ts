@@ -11,6 +11,7 @@ import { createJobInput } from './schema/create-job.schema';
 import { updateJobInput } from './schema/update-job.schema';
 import 'multer';
 import { ApplicationStatus } from '@prisma/client';
+import { ALLOWED_STATUS_TRANSITIONS } from './schema/application-status.schema';
 import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
 
@@ -444,7 +445,7 @@ export class JobsService {
     return application;
   }
 
-  //to view original resume pdf 
+  // Read the original PDF recorded for this application.
   async getApplicationResume(
     jobId: string,
     applicationId: string,
@@ -456,27 +457,17 @@ export class JobsService {
       applicationId,
     );
 
-    const parsedInfo = (application.parsedInfo as Record<string, any>) || {};
-    const fileKey = application.resume?.fileKey || parsedInfo.fileKey;
+    const parsedInfo = application.parsedInfo as { fileKey?: unknown } | null;
+    const storedApplicationKey = parsedInfo?.fileKey;
+    const fileKey =
+      application.resume?.fileKey ||
+      (typeof storedApplicationKey === 'string' ? storedApplicationKey : null);
 
     if (!fileKey) {
       throw new NotFoundException('Resume document file not found on storage');
     }
 
-    const fileName =
-      application.resumeFileName || parsedInfo.fileName || 'resume.pdf';
-
-    if (this.storage.isS3Enabled) {
-      const presignedUrl = await this.storage.getPresignedViewUrl(fileKey);
-      return { presignedUrl, isS3: true, fileName };
-    }
-
-    if (! await this.storage.fileExists(fileKey)) {
-      throw new NotFoundException('Resume document file not found on storage');
-    }
-
-    const stream = await this.storage.getFileStream(fileKey);
-    return { stream, fileName };
+    return this.storage.getFileStream(fileKey);
   }
 
   async changeStatus(
@@ -504,6 +495,21 @@ export class JobsService {
       if (application.status === ApplicationStatus.PROCESSING) {
         throw new BadRequestException(
           'Application is still being scored. Please wait a moment.',
+        );
+      }
+      if (application.status === ApplicationStatus.REJECTED) {
+        throw new BadRequestException(
+          'Cannot change status of a rejected application',
+        );
+      }
+      if (application.status === status) {
+        return application;
+      }
+
+      const allowedNext = ALLOWED_STATUS_TRANSITIONS[application.status] ?? [];
+      if (!allowedNext.includes(status)) {
+        throw new BadRequestException(
+          `Cannot move application from ${application.status} to ${status}. Only forward stages or Reject are allowed.`,
         );
       }
 

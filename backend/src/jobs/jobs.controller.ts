@@ -5,6 +5,7 @@ import {
   Delete,
   FileTypeValidator,
   Get,
+  Header,
   MaxFileSizeValidator,
   Param,
   ParseFilePipe,
@@ -12,12 +13,11 @@ import {
   Post,
   Put,
   Req,
-  Res,
+  StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { Response } from 'express';
 import { JobsService } from './jobs.service';
 import { AuthenticatedRequest } from 'src/auth/interfaces/authenticated-request.interface';
 import { ZodValidationPipe } from 'src/common/pipes/zod-validator.pipe';
@@ -202,32 +202,27 @@ export class JobsController {
   }
 
   /**
-   * Stream candidate resume PDF to recruiter browser tab
+   * Stream the original application resume for recruiter preview.
    */
   @Get(':jobId/applications/:applicationId/resume')
+  @Header('Cache-Control', 'private, no-store')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('RECRUITER')
   async getApplicationResume(
     @Req() req: AuthenticatedRequest,
-    @Param('jobId') jobId: string,
-    @Param(new ZodValidationPipe(applicationParamsSchema)) params: applicationParamsInput, @Res() res: Response,
+    @Param(new ZodValidationPipe(applicationParamsSchema))
+    params: applicationParamsInput,
   ) {
-    const result = await this.jobsService.getApplicationResume(
+    const stream = await this.jobsService.getApplicationResume(
       params.jobId,
       params.applicationId,
       req.user.userId,
     );
 
-    if (!result.stream) {
-      throw new BadRequestException('Resume file stream is not available');
-    }
-
-    res.set({
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="${result.fileName}"`,
+    return new StreamableFile(stream, {
+      type: 'application/pdf',
+      disposition: 'inline',
     });
-
-    result.stream.pipe(res);
   }
 
   /**
