@@ -1,16 +1,38 @@
+import logging
+from http import HTTPStatus
 
-import sys
-from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from ml.api.routes import router
+from fastapi.responses import JSONResponse
 
-# Ensure project root is available on sys.path
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
+from ml.api.routes import router
+from ml.api.schemas import ErrorDetail, ErrorResponse
 
 app = FastAPI()
+logger = logging.getLogger(__name__)
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error(_request: Request, _exc: RequestValidationError):
+    detail = ErrorDetail(
+        code="INVALID_REQUEST", message="The request does not match the ML API contract."
+    )
+    return JSONResponse(
+        status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+        content=ErrorResponse(detail=detail).model_dump(),
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_request: Request, exc: Exception):
+    logger.error("Unexpected ML API failure", exc_info=exc)
+    detail = ErrorDetail(code="ML_INTERNAL_ERROR", message="The ML service could not complete the request.")
+    return JSONResponse(
+        status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+        content=ErrorResponse(detail=detail).model_dump(),
+    )
+
 
 # Enable CORS for NestJS backend and React frontend
 app.add_middleware(
@@ -30,7 +52,7 @@ def health_check():
     """Health check endpoint to verify ML service status."""
     return {
         "status": "healthy",
-        "service": "talentgraph-ml-api",
+        "service": "hirelens-ml-api",
         "version": "1.0.0",
     }
 
