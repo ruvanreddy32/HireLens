@@ -1,10 +1,4 @@
-import sys
-from pathlib import Path
 from typing import Optional
-
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
 
 from ml.resources.project_scoring_patterns import (
     COMPLEXITY_CATEGORIES,
@@ -13,6 +7,7 @@ from ml.resources.project_scoring_patterns import (
     PROJECT_ROLE_PRESETS,
 )
 from ml.resources.skill_aliases import resolve_skill_alias
+from ml.scoring.common import normalize_job_skills, resolve_weights
 
 
 def _score_project_stack(
@@ -28,8 +23,7 @@ def _score_project_stack(
         return 0.0, []
 
     proj_canon_map = {resolve_skill_alias(s).lower(): s for s in tech_stack if s}
-    req_canon = [resolve_skill_alias(s) for s in (required_skills or []) if s]
-    pref_canon = [resolve_skill_alias(s) for s in (preferred_skills or []) if s]
+    req_canon, pref_canon = normalize_job_skills(required_skills, preferred_skills)
 
     matched: list[str] = []
     req_matches = 0
@@ -54,10 +48,8 @@ def _score_project_stack(
         score = (0.80 * req_ratio + 0.20 * pref_ratio) * 100.0
     elif num_req > 0:
         score = min(1.0, req_matches / num_req) * 100.0
-    elif num_pref > 0:
-        score = min(1.0, pref_matches / num_pref) * 100.0
     else:
-        score = 100.0
+        score = min(1.0, pref_matches / num_pref) * 100.0 if num_pref > 0 else 100.0
 
     # Base credit if candidate demonstrates a solid multi-skill tech stack
     if score == 0.0 and len(tech_stack) >= 3:
@@ -157,26 +149,13 @@ def score_projects(
     custom_weights: Optional[dict[str, float]] = None,
 ) -> dict:
     """Compute unified project score using stack alignment, complexity, and metrics."""
-    if custom_weights and isinstance(custom_weights, dict):
-        base_weights = custom_weights
-        preset_name = "custom"
-    else:
-        preset_name = preset.lower() if preset else "balanced"
-        base_weights = PROJECT_ROLE_PRESETS.get(
-            preset_name, PROJECT_ROLE_PRESETS["balanced"]
-        )
-
-    weights = {
-        "stack_alignment": float(base_weights.get("stack_alignment", 0.0)),
-        "complexity": float(base_weights.get("complexity", 0.0)),
-        "impact_metrics": float(base_weights.get("impact_metrics", 0.0)),
-    }
-
-    total_w = sum(weights.values())
-    if total_w > 0:
-        norm_weights = {k: v / total_w for k, v in weights.items()}
-    else:
-        norm_weights = {"stack_alignment": 0.40, "complexity": 0.35, "impact_metrics": 0.25}
+    norm_weights, preset_name = resolve_weights(
+        presets=PROJECT_ROLE_PRESETS,
+        keys=("stack_alignment", "complexity", "impact_metrics"),
+        default_weights={"stack_alignment": 0.40, "complexity": 0.35, "impact_metrics": 0.25},
+        preset=preset,
+        custom_weights=custom_weights,
+    )
 
     projects = candidate_data.get("projects", [])
     projects_raw = candidate_data.get("projects_raw", "")
@@ -195,7 +174,7 @@ def score_projects(
         if not isinstance(proj, dict):
             continue
 
-        name = proj.get("name", "Untitled Project")
+        name = proj.get("name") or "Untitled Project"
         desc = proj.get("description", "")
         tech_stack = proj.get("tech_stack", [])
 
@@ -256,9 +235,7 @@ def score_projects(
     elif num_proj == 2:
         distribution = [0.65, 0.35]
     else:
-        distribution = rank_weights[:num_proj]
-        dist_sum = sum(distribution)
-        distribution = [w / dist_sum for w in distribution]
+        distribution = rank_weights
 
     overall_projects_score = sum(
         evaluated_projects[i]["composite_score"] * distribution[i]

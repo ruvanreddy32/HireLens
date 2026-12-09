@@ -2,6 +2,10 @@
 #Detects candidate contact info, links, unheadered bios, and segments raw text into distinct section blocks (`skills`, `experience`, `education`, `projects`, `summary`, `achievements`).
 
 import re
+import phonenumbers
+from urlextract import URLExtract
+
+_url_extractor = URLExtract()
 
 from ml.resources.segmenter_patterns import (
     SECTION_PATTERNS as _SECTION_PATTERNS,
@@ -14,8 +18,6 @@ from ml.resources.segmenter_patterns import (
     EXPERIENCE_KEYWORDS as _EXPERIENCE_KEYWORDS,
     EDUCATION_KEYWORDS as _EDUCATION_KEYWORDS,
     SECTION_KEYWORD_TRIGGERS as _SECTION_KEYWORD_TRIGGERS,
-    EDUCATION_DEGREE_KEYWORDS_RE as _EDUCATION_DEGREE_KEYWORDS_RE,
-    PROJECT_ENTRY_RE as _PROJECT_ENTRY_RE,
     PROJECT_SUBHEADER_RE as _PROJECT_SUBHEADER_RE,
 )
 
@@ -47,18 +49,14 @@ def _build_confidence_obj(
     section_name: str,
     scores: dict,
     *,
-    split_ambiguous: bool = False,
     header_match: bool = False,
 ) -> dict:
     """Build a segmentation_confidence object for a single section block."""
     if header_match:
         return {
             "section": section_name,
-            "winning_score": 999,
-            "runner_up_score": 0,
             "margin": 999,
             "method": "header_regex",
-            "split_ambiguous": split_ambiguous,
         }
 
     sorted_scores = sorted(scores.values(), reverse=True)
@@ -67,11 +65,8 @@ def _build_confidence_obj(
 
     return {
         "section": section_name,
-        "winning_score": winning_score,
-        "runner_up_score": runner_up_score,
         "margin": winning_score - runner_up_score,
         "method": "keyword_density",
-        "split_ambiguous": split_ambiguous,
     }
 
 
@@ -85,14 +80,14 @@ def _has_project_subheader(text: str) -> bool:
     return False
 
 
-def _split_education_projects(raw_text: str) -> tuple[str, str, bool]:
-    """Split combined education and projects block into (education_raw, projects_raw, is_split).
+def _split_education_projects(raw_text: str) -> tuple[str, str]:
+    """Split a combined block into education and projects text.
 
     Splits cleanly on a detected project sub-header boundary or explicit project entry,
     without misclassifying degree details (GPA, Major, Coursework, Honors) as projects.
     """
     if not raw_text or not raw_text.strip():
-        return "", "", False
+        return "", ""
 
     lines = raw_text.split("\n")
     split_idx = -1
@@ -131,22 +126,20 @@ def _split_education_projects(raw_text: str) -> tuple[str, str, bool]:
 
         edu_text = "\n".join(edu_lines).strip()
         proj_text = "\n".join(proj_lines).strip()
-        return edu_text, proj_text, bool(proj_text)
+        return edu_text, proj_text
 
     # Could not find project boundary -> keep all as education
-    return raw_text.strip(), "", False
+    return raw_text.strip(), ""
 
 
 def _extract_profile_links(text: str) -> dict:
-    """Extract social, code repository, and email links from contact text."""
+    """Extract public profile links from contact text."""
     if not text:
         return {}
     links = {}
 
-    # Email
-    m_email = _EMAIL_PATTERN.search(text)
-    if m_email:
-        links["email"] = m_email.group(0)
+    # An email domain must not be picked up as a profile URL.
+    text = _EMAIL_PATTERN.sub("", text)
 
     # Markdown links: [Label](url)
     md_links = re.findall(r"\[([^\]]+)\]\((https?://[^)]+)\)", text)
@@ -162,16 +155,21 @@ def _extract_profile_links(text: str) -> dict:
         elif "portfolio" in l_lower or "website" in l_lower:
             links["portfolio"] = url
 
-    # Raw URLs
-    raw_urls = _URL_PATTERN.findall(text)
-    for url in raw_urls:
+    # Extract URLs via urlextract and raw regex fallback
+    try:
+        found_urls = _url_extractor.find_urls(text)
+    except Exception:
+        found_urls = _URL_PATTERN.findall(text)
+
+    for url in found_urls:
         u_lower = url.lower()
+        full_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
         if "linkedin.com" in u_lower and "linkedin" not in links:
-            links["linkedin"] = url
+            links["linkedin"] = full_url
         elif "github.com" in u_lower and "github" not in links:
-            links["github"] = url
+            links["github"] = full_url
         elif "leetcode.com" in u_lower and "leetcode" not in links:
-            links["leetcode"] = url
+            links["leetcode"] = full_url
 
     # Domain handles
     if "github" not in links:
@@ -184,6 +182,17 @@ def _extract_profile_links(text: str) -> dict:
             links["linkedin"] = f"https://{m_li.group(0)}"
 
     return links
+
+
+def _has_phone_number(line: str) -> bool:
+    try:
+        for _ in phonenumbers.PhoneNumberMatcher(line, "IN"):
+            return True
+        for _ in phonenumbers.PhoneNumberMatcher(line, "US"):
+            return True
+    except Exception:
+        pass
+    return bool(_PHONE_PATTERN.search(line))
 
 
 def _extract_metadata(lines):
@@ -212,12 +221,18 @@ def _extract_metadata(lines):
             break
 
         # Check if this line is contact info
+        has_url = False
+        try:
+            has_url = _url_extractor.has_urls(line)
+        except Exception:
+            has_url = bool(_URL_PATTERN.search(line))
+
         is_contact = bool(
             _EMAIL_PATTERN.search(line)
-            or _PHONE_PATTERN.search(line)
+            or _has_phone_number(line)
             or _LINKEDIN_PATTERN.search(line)
             or _GITHUB_PATTERN.search(line)
-            or _URL_PATTERN.search(line)
+            or has_url
         )
 
         # Also detect location patterns like "City, State" or "City, Country"
@@ -301,7 +316,6 @@ def detect_sections(sanitized_text: str) -> dict:
         "projects": [],
         "education_projects": [],
         "achievements": [],
-        "summary": [],
     }
 
     segmentation_confidence: list[dict] = []
@@ -320,7 +334,7 @@ def detect_sections(sanitized_text: str) -> dict:
         for idx, (start, key) in enumerate(sections):
             end = sections[idx + 1][0] if idx + 1 < len(sections) else len(lines)
             section_text = "\n".join(lines[start + 1:end]).strip()
-            if section_text:
+            if section_text and key != "summary":
                 buckets[key].append(section_text)
                 segmentation_confidence.append(
                     _build_confidence_obj(key, {}, header_match=True)
@@ -335,7 +349,6 @@ def detect_sections(sanitized_text: str) -> dict:
                 _build_confidence_obj(bucket, scores, header_match=False)
             )
 
-    summary_raw = "\n".join(buckets["summary"]).strip() if buckets["summary"] else ""
     skills_raw = "\n\n".join(buckets["skills"]) if buckets["skills"] else ""
     experience_raw = "\n\n".join(buckets["experience"]) if buckets["experience"] else ""
     explicit_edu = "\n\n".join(buckets["education"]).strip() if buckets["education"] else ""
@@ -351,19 +364,18 @@ def detect_sections(sanitized_text: str) -> dict:
     # Only split if there is an explicit combined header OR if no separate projects section exists
     # and education has a clear projects sub-header. Never split standard standalone education!
     if combined_edu_proj:
-        edu_part, proj_part, split_ambiguous = _split_education_projects(combined_edu_proj)
+        edu_part, proj_part = _split_education_projects(combined_edu_proj)
         education_raw = f"{explicit_edu}\n\n{edu_part}".strip() if explicit_edu else edu_part
         if explicit_proj and proj_part:
             projects_raw = f"{explicit_proj}\n\n{proj_part}".strip()
         else:
             projects_raw = explicit_proj or proj_part
     elif not explicit_proj and explicit_edu and _has_project_subheader(explicit_edu):
-        education_raw, projects_raw, split_ambiguous = _split_education_projects(explicit_edu)
+        education_raw, projects_raw = _split_education_projects(explicit_edu)
     else:
         # Separate education and projects exist cleanly, or no projects sub-header in education
         education_raw = explicit_edu
         projects_raw = explicit_proj
-        split_ambiguous = False
 
     achievements_raw = "\n\n".join(buckets["achievements"]).strip() if buckets["achievements"] else ""
 
@@ -374,7 +386,6 @@ def detect_sections(sanitized_text: str) -> dict:
             "raw_contact_text": raw_contact,
             "links": profile_links,
         },
-        "summary_raw": summary_raw,
         "skills_block_raw": skills_raw,
         "experience_block_raw": experience_raw,
         "education_raw": education_raw,

@@ -1,16 +1,13 @@
 import logging
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
+from pdfplumber.utils.exceptions import PdfminerException
 
 from ml.parsing.pdf_extractor import extract_pdf_content
 from ml.parsing.text_sanitizer import sanitize_text
 from ml.parsing.section_segmenter import detect_sections
-from ml.parsing.experience_parser import parse_experience_entries, compute_total_experience_months
+from ml.parsing.experience_parser import parse_experience_with_status, compute_total_experience_months
 from ml.parsing.llm_segmenter import apply_llm_segmentation_fallback
 from ml.parsing.llm_field_extractor import (
     extract_skills,
@@ -30,35 +27,38 @@ def parse_resume(pdf_source) -> dict:
         if not path.is_file():
             return {
                 "status": "error",
-                "message": f"File not found: {path}",
+                "error_code": "RESUME_UNREADABLE",
             }
 
         if path.suffix.lower() != ".pdf":
             return {
                 "status": "error",
-                "message": f"Not a PDF file: {path}",
+                "error_code": "RESUME_UNREADABLE",
             }
 
     try:
         # 1. Extract raw text and layout in a single pass
-        raw_text, pages_data = extract_pdf_content(pdf_source)
+        try:
+            raw_text = extract_pdf_content(pdf_source)
+        except PdfminerException:
+            return {"status": "error", "error_code": "RESUME_UNREADABLE"}
 
         # 2. Sanitize and segment sections
         sanitized = sanitize_text(raw_text)
         if not sanitized:
             return {
                 "status": "error",
-                "message": "Unintelligible document structure",
+                "error_code": "RESUME_UNREADABLE",
             }
 
         result = detect_sections(sanitized)
         if result.get("status") != "success":
-            return result
+            return {"status": "error", "error_code": "RESUME_UNREADABLE"}
 
         confidence_list = result.get("segmentation_confidence", [])
 
         # 3. LLM segmentation fallback for low-confidence sections
-        result, low_confidence_sections = apply_llm_segmentation_fallback(
+        result = apply_llm_segmentation_fallback(
             result, sanitized, confidence_list
         )
 
@@ -84,22 +84,22 @@ def parse_resume(pdf_source) -> dict:
         result["_projects_data"] = projects_data
 
         # 5. Extract experience entries and total tenure
-        experience_entries = parse_experience_entries(
+        experience_entries, experience_status = parse_experience_with_status(
             experience_raw, llm_data=experience_data
         )
         result["experience_entries"] = experience_entries
-        result["total_experience_months"] = compute_total_experience_months(
-            experience_entries
-        )
 
-        # 6. Validate schema and assemble confidence flags
-        result = validate_and_flag(result)
+        # 6. Validate the final entries and expose each section's extraction status.
+        result = validate_and_flag(result, experience_status=experience_status)
+        result["total_experience_months"] = compute_total_experience_months(
+            result["experience_entries"]
+        )
         return result
 
-    except Exception as e:
+    except Exception:
         source_name = getattr(pdf_source, "name", str(pdf_source))
         logger.exception("parse_resume: unhandled exception for source '%s'", source_name)
         return {
             "status": "error",
-            "message": f"Parse error: {str(e)}",
+            "error_code": "ML_INTERNAL_ERROR",
         }

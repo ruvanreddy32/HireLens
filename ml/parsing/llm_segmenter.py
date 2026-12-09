@@ -4,7 +4,7 @@
 import logging
 from typing import Optional
 
-from ml.parsing.llm import call_llm, parse_json_response
+from ml.parsing.llm import call_llm_json
 
 logger = logging.getLogger(__name__)
 
@@ -50,26 +50,9 @@ Resume text:
 def segment_with_llm(sanitized_text: str) -> Optional[dict]:
     """Send resume text to LLM for section segmentation with retry."""
     prompt = _SEGMENTATION_PROMPT_TEMPLATE.format(raw_text=sanitized_text)
-
-    for attempt in range(2):
-        try:
-            raw_response = call_llm(prompt)
-            parsed = parse_json_response(raw_response)
-            if parsed and "sections" in parsed and isinstance(parsed["sections"], list):
-                return parsed
-            logger.warning(
-                "llm_segmenter: attempt %d — invalid JSON structure from LLM", attempt + 1
-            )
-        except ValueError as exc:
-            logger.info("llm_segmenter: LLM not configured (%s) — returning None", exc)
-            return None
-        except Exception as exc:
-            logger.warning(
-                "llm_segmenter: attempt %d failed with %s: %s",
-                attempt + 1, type(exc).__name__, exc,
-            )
-
-    logger.warning("llm_segmenter: both attempts failed, returning None")
+    parsed = call_llm_json(prompt, required_key="sections", context="llm_segmenter")
+    if parsed and isinstance(parsed.get("sections"), list):
+        return parsed
     return None
 
 
@@ -92,7 +75,7 @@ def apply_llm_segmentation_fallback(
     heuristic_result: dict,
     sanitized_text: str,
     confidence_list: list[dict],
-) -> tuple[dict, list[str]]:
+) -> dict:
     """Apply LLM segmentation fallback to low-confidence sections."""
     low_confidence_sections = [
         conf["section"]
@@ -103,7 +86,7 @@ def apply_llm_segmentation_fallback(
 
     # If nothing is low-confidence, return immediately — no LLM call made
     if not low_confidence_sections:
-        return heuristic_result, []
+        return heuristic_result
 
     logger.info(
         "llm_segmenter: low-confidence sections %s — attempting LLM fallback",
@@ -114,10 +97,10 @@ def apply_llm_segmentation_fallback(
         llm_response = segment_with_llm(sanitized_text)
     except Exception as exc:
         logger.warning("llm_segmenter: LLM call raised %s — keeping heuristic result", exc)
-        return heuristic_result, low_confidence_sections
+        return heuristic_result
 
     if llm_response is None:
-        return heuristic_result, low_confidence_sections
+        return heuristic_result
 
     # Build a merged copy of the heuristic result
     merged = dict(heuristic_result)
@@ -131,12 +114,17 @@ def apply_llm_segmentation_fallback(
     }
 
     for section in llm_response.get("sections", []):
-        label = section.get("label", "other").lower()
-        text = section.get("text", "").strip()
+        if not isinstance(section, dict):
+            continue
+        label = section.get("label")
+        text = section.get("text")
+        if not isinstance(label, str) or not isinstance(text, str):
+            continue
+        text = text.strip()
         if not text:
             continue
 
-        bucket_key = _LLM_LABEL_TO_BUCKET.get(label)
+        bucket_key = _LLM_LABEL_TO_BUCKET.get(label.lower())
         if bucket_key is None:
             continue  # header / summary / other — skip
 
@@ -168,4 +156,4 @@ def apply_llm_segmentation_fallback(
                     output_key, len(merged[output_key]),
                 )
 
-    return merged, low_confidence_sections
+    return merged

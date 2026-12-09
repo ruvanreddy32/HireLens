@@ -1,18 +1,8 @@
-import logging
-import sys
 from collections import deque
-from pathlib import Path
 from typing import Optional
-
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
 
 import networkx as nx
 from ml.resources.graph_config import SKILL_EDGES
-
-logger = logging.getLogger(__name__)
-
 
 def _build_graph_from_config() -> nx.Graph:
     """Build NetworkX skill graph from configured edges."""
@@ -86,20 +76,10 @@ def compute_graph_expansion_score(
     if graph is None:
         graph = _SINGLETON_GRAPH
 
-    if not missing_required:
-        return {
-            "graph_expansion_score": 1.0,
-            "expansions": [],
-            "skills_recovered": [],
-            "skills_unrecovered": [],
-        }
-
     candidate_skills_lower: set[str] = {s.lower() for s in (candidate_skills or [])}
 
     expansions: list[dict] = []
-    skills_recovered: list[str] = []
     skills_unrecovered: list[str] = []
-    partial_scores: list[float] = []
 
     for missing_skill in missing_required:
         score, matched_via, via_path, hop_depth = _bfs_find_best_partial_score(
@@ -117,20 +97,10 @@ def compute_graph_expansion_score(
             "partial_score": round(score, 4),
             "hop_depth": hop_depth,
         })
-        partial_scores.append(score)
-
-        if score > 0.0:
-            skills_recovered.append(missing_skill)
-        else:
+        if score <= 0.0:
             skills_unrecovered.append(missing_skill)
 
-    graph_expansion_score = (
-        sum(partial_scores) / len(partial_scores) if partial_scores else 0.0
-    )
-
     return {
-        "graph_expansion_score": round(graph_expansion_score, 4),
         "expansions": expansions,
-        "skills_recovered": skills_recovered,
         "skills_unrecovered": skills_unrecovered,
     }

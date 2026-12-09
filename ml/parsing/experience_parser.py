@@ -1,21 +1,16 @@
 """Structured experience entry extractor from raw experience text."""
 
-import logging
 import re
 from datetime import datetime
 from typing import Optional
 
-try:
-    from dateutil import parser as dateutil_parser
-except ImportError:
-    dateutil_parser = None
+from dateutil import parser as dateutil_parser
 
-logger = logging.getLogger(__name__)
+from ml.parsing.schema_validator import LLMExperienceEntry, SectionStatus, validate_section_entries
 
 from ml.resources.experience_patterns import (
     ROLE_KEYWORDS as _ROLE_KEYWORDS,
     PRESENT_TOKENS as _PRESENT_TOKENS,
-    MONTH_MAP as _MONTH_MAP,
     DATE_RANGE_RE as _DATE_RANGE_RE,
     HAS_DATE_RANGE_RE as _HAS_DATE_RANGE_RE,
     BULLET_RE as _BULLET_RE,
@@ -39,37 +34,11 @@ def _parse_single_date(raw: str) -> Optional[datetime]:
     if cleaned in _PRESENT_TOKENS:
         return datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
-    # Attempt dateutil first (most flexible)
-    if dateutil_parser is not None:
-        try:
-            # dayfirst=False so "06/2020" isn't treated as day-first
-            return dateutil_parser.parse(raw, dayfirst=False, default=datetime(2000, 1, 1))
-        except (ValueError, OverflowError):
-            pass  # fall through to manual extraction
-
-    # --- Manual regex fallback ---
-
-    # Numeric month/year: "06/2020" or "6-2020"
-    m = re.match(r"(\d{1,2})[/\-](\d{4})", cleaned)
-    if m:
-        month, year = int(m.group(1)), int(m.group(2))
-        if 1 <= month <= 12:
-            return datetime(year, month, 1)
-
-    # Month-name + year: "jan 2022", "January 2022"
-    m = re.match(r"([a-z]+)\s*,?\s*(\d{4})", cleaned)
-    if m:
-        month_str, year_str = m.group(1), m.group(2)
-        month_num = _MONTH_MAP.get(month_str)
-        if month_num:
-            return datetime(int(year_str), month_num, 1)
-
-    # Bare year: "2021"
-    m = re.match(r"^(\d{4})$", cleaned)
-    if m:
-        return datetime(int(m.group(1)), 1, 1)
-
-    return None
+    try:
+        # dayfirst=False so "06/2020" isn't treated as day-first
+        return dateutil_parser.parse(raw, dayfirst=False, default=datetime(2000, 1, 1)).replace(tzinfo=None)
+    except (ValueError, OverflowError):
+        return None
 
 
 def _compute_duration_months(start: Optional[datetime], end: Optional[datetime]) -> int:
@@ -205,60 +174,18 @@ def _parse_title_company(text: str) -> tuple:
 
 # LLM experience entry parser
 
-def _parse_experience_from_llm(llm_data: dict) -> list[dict]:
-    """Convert batch LLM experience output into validated entry dictionaries."""
-    raw_entries = llm_data.get("experience", [])
-    if not isinstance(raw_entries, list):
-        return []
+def _parse_experience_from_llm(llm_data: dict) -> tuple[list[dict], bool]:
+    """Validate batch experience entries before interpreting dates and tenure."""
+    entries, complete = validate_section_entries(llm_data, "experience", LLMExperienceEntry)
+    for entry in entries:
+        if not entry["end_date"] and entry["is_current"]:
+            entry["end_date"] = "Present"
+        entry.pop("is_current")
+        entry["duration_months"] = _compute_duration_months(
+            _parse_single_date(entry["start_date"]), _parse_single_date(entry["end_date"])
+        )
+    return entries, complete
 
-    entries: list[dict] = []
-    for item in raw_entries:
-        if not isinstance(item, dict):
-            continue
-
-        title = item.get("title")
-        company = item.get("company")
-        start_date_str = item.get("start_date")
-        end_date_str = item.get("end_date")
-        if not end_date_str and item.get("is_current"):
-            end_date_str = "Present"
-
-        start_dt = _parse_single_date(start_date_str) if start_date_str else None
-        end_dt = _parse_single_date(end_date_str) if end_date_str else None
-        duration = _compute_duration_months(start_dt, end_dt)
-
-        bullets = item.get("responsibilities") or item.get("bullets") or []
-        if isinstance(bullets, str):
-            bullets = [bullets]
-        elif not isinstance(bullets, list):
-            bullets = []
-
-        mentioned_skills = item.get("mentioned_skills", [])
-        if isinstance(mentioned_skills, str):
-            mentioned_skills = [mentioned_skills]
-        elif not isinstance(mentioned_skills, list):
-            mentioned_skills = []
-
-        location = item.get("location")
-
-        if not title and not company and not start_date_str and not bullets:
-            continue
-
-        entries.append({
-            "title":            title or None,
-            "company":          company or None,
-            "start_date":       start_date_str or None,
-            "end_date":         end_date_str or None,
-            "duration_months":  duration,
-            "location":         location or None,
-            "bullets":          bullets,
-            "mentioned_skills": mentioned_skills,
-        })
-
-    return entries
-
-
-# Entry block boundary detection
 
 def _split_into_entry_blocks(lines: list[str]) -> list[list[str]]:
     """Split lines of an experience section into per-job entry blocks."""
@@ -333,33 +260,20 @@ def _parse_heuristic_experience_entries(experience_block_raw: str) -> list[dict]
     return entries
 
 
-def parse_experience_entries(
+def parse_experience_with_status(
     experience_block_raw: str,
-    llm_data: Optional[dict] = None,
-) -> list[dict]:
-    """Parse raw experience text into structured job entry dicts.
-
-    Uses batch LLM data if provided/available; falls back to regex heuristics.
-    """
+    llm_data: dict,
+) -> tuple[list[dict], SectionStatus]:
+    """Parse the experience block and report whether extraction required a fallback."""
     if not experience_block_raw or not experience_block_raw.strip():
-        return []
+        return [], "absent"
 
-    # 1. Attempt batch LLM parsing if data was pre-extracted or can be fetched
-    if llm_data is None:
-        try:
-            from ml.parsing.llm_field_extractor import extract_experience_fields
-            llm_data = extract_experience_fields(experience_block_raw)
-        except Exception as exc:
-            logger.debug("parse_experience_entries: standalone LLM call failed/skipped: %s", exc)
-            llm_data = None
+    entries, complete = _parse_experience_from_llm(llm_data or {})
+    if entries:
+        return entries, "extracted" if complete else "failed"
 
-    if llm_data and not llm_data.get("extraction_failed"):
-        llm_entries = _parse_experience_from_llm(llm_data)
-        if llm_entries:
-            return llm_entries
-
-    # 2. Heuristic fallback
-    return _parse_heuristic_experience_entries(experience_block_raw)
+    recovered = _parse_heuristic_experience_entries(experience_block_raw)
+    return recovered, "recovered" if recovered else "failed"
 
 
 def _parse_entry_block(block: list[str]) -> Optional[dict]:

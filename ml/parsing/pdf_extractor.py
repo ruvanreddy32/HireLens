@@ -178,8 +178,8 @@ def _format_pages_data_to_text(pages_data: list[dict]) -> str:
     return "\n\n".join(all_text_parts)
 
 
-def extract_pdf_content(pdf_source):
+def extract_pdf_content(pdf_source) -> str:
+    """Extract multi-column ordered text with preserved hyperlinks from a PDF."""
     pages_data = extract_text_with_layout(pdf_source)
-    raw_text = _format_pages_data_to_text(pages_data)
-    return raw_text, pages_data
+    return _format_pages_data_to_text(pages_data)
 

@@ -1,10 +1,6 @@
-import sys
-from pathlib import Path
+import re
 from typing import Optional
-
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
+from urllib.parse import urlsplit
 
 from ml.resources.proof_of_work_patterns import (
     CODE_REPO_DOMAINS as _CODE_REPO_DOMAINS,
@@ -13,6 +9,7 @@ from ml.resources.proof_of_work_patterns import (
     HACKATHON_KEYWORDS_PATTERN as _HACKATHON_KEYWORDS_PATTERN,
     ROLE_PRESETS,
 )
+from ml.scoring.common import resolve_weights
 
 
 def harvest_proof_signals(candidate_data: dict) -> dict:
@@ -23,7 +20,6 @@ def harvest_proof_signals(candidate_data: dict) -> dict:
         "live_demos": [],
         "competitive_profiles": {},
         "hackathon_mentions": [],
-        "portfolio_urls": [],
     }
 
     if not isinstance(candidate_data, dict):
@@ -32,7 +28,7 @@ def harvest_proof_signals(candidate_data: dict) -> dict:
     # 1. Contact metadata links
     meta_links = candidate_data.get("metadata", {}).get("links", {})
     if isinstance(meta_links, dict):
-        for key, url in meta_links.items():
+        for url in meta_links.values():
             if not isinstance(url, str):
                 continue
             url_clean = url.strip()
@@ -41,16 +37,14 @@ def harvest_proof_signals(candidate_data: dict) -> dict:
             if any(dom in u_lower for dom in _CODE_REPO_DOMAINS):
                 signals["profile_repos"].append(url_clean)
 
-            for dom, platform in _COMPETITIVE_DOMAINS.items():
-                if dom in u_lower:
-                    signals["competitive_profiles"][platform] = url_clean
-
-            if key in ("portfolio", "website") or (
-                "linkedin" not in u_lower
-                and not any(dom in u_lower for dom in _CODE_REPO_DOMAINS)
-                and not any(dom in u_lower for dom in _COMPETITIVE_DOMAINS)
-            ):
-                signals["portfolio_urls"].append(url_clean)
+            try:
+                profile = urlsplit(url_clean if "://" in url_clean else f"https://{url_clean}")
+                host = (profile.hostname or "").removeprefix("www.")
+            except ValueError:
+                continue
+            platform = _COMPETITIVE_DOMAINS.get(host)
+            if platform and profile.scheme in ("http", "https") and profile.username is None:
+                signals["competitive_profiles"][platform] = url_clean
 
     # 2. Project links
     projects = candidate_data.get("projects", [])
@@ -65,16 +59,20 @@ def harvest_proof_signals(candidate_data: dict) -> dict:
                 for lk in proj_links:
                     if isinstance(lk, dict) and "url" in lk:
                         all_links.append((lk.get("label", ""), lk.get("url", "")))
+                    elif isinstance(lk, str) and lk.strip():
+                        all_links.append(("", lk.strip()))
 
-            if proj.get("link"):
-                all_links.append(("", proj["link"]))
+            for field in ("link", "github_link", "url", "repo"):
+                val = proj.get(field)
+                if isinstance(val, str) and val.strip():
+                    all_links.append(("", val.strip()))
 
             for label, url in all_links:
                 if not isinstance(url, str) or not url.strip():
                     continue
                 url_clean = url.strip()
                 u_lower = url_clean.lower()
-                l_lower = label.lower()
+                l_lower = (label or "").lower()
 
                 if any(dom in u_lower for dom in _CODE_REPO_DOMAINS):
                     if url_clean not in signals["project_repos"]:
@@ -109,24 +107,96 @@ def harvest_proof_signals(candidate_data: dict) -> dict:
     return signals
 
 
-def _score_code_repos(profile_repos: list[str], project_repos: list[str]) -> float:
-    """Score public code repositories."""
-    score = 0.0
-    if profile_repos:
-        score += 40.0
+_GITHUB_PATH = re.compile(r"^/([a-zA-Z0-9_-]+)(?:/([a-zA-Z0-9_.-]+))?(?:/|$)")
 
-    num_projects = len(project_repos)
-    if num_projects >= 2:
-        score += 60.0
-    elif num_projects == 1:
-        score += 30.0
 
-    if not profile_repos and num_projects >= 2:
-        score = 100.0
-    elif not profile_repos and num_projects == 1:
+def _extract_github_entity(url: str) -> tuple[Optional[str], Optional[str]]:
+    if not isinstance(url, str):
+        return None, None
+    value = url.strip()
+    try:
+        parsed = urlsplit(value if "://" in value else f"https://{value}")
+        if parsed.scheme not in ("http", "https") or parsed.hostname not in ("github.com", "www.github.com"):
+            return None, None
+    except ValueError:
+        return None, None
+    match = _GITHUB_PATH.match(parsed.path.lower())
+    if not match:
+        return None, None
+    owner, repo = match.groups()
+    return owner, repo.removesuffix(".git") if repo else None
+
+
+def _project_links(project: dict) -> list[str]:
+    links = [project.get(field) for field in ("link", "github_link", "url", "repo")]
+    links.extend(link.get("url") if isinstance(link, dict) else link for link in project.get("links") or [])
+    return [link for link in links if isinstance(link, str) and link.strip()]
+
+
+def _score_projects_with_averaging(
+    projects: list[dict],
+    profile_repos: list[str],
+    project_repos: list[str],
+    telemetry: Optional[dict],
+) -> tuple[float, dict]:
+    """Verify only public repository identities present in authenticated telemetry."""
+    telemetry = telemetry if isinstance(telemetry, dict) and telemetry.get("verified") else {}
+    username = (telemetry.get("github_username") or telemetry.get("username") or "").strip().lower()
+    originals = {(username, name.lower()) for name in telemetry.get("publicRepoNames", [])}
+    forks = {(username, name.lower()) for name in telemetry.get("forkedRepoNames", [])}
+    for repo in telemetry.get("repos", []):
+        if not isinstance(repo, dict) or repo.get("private") or not isinstance(repo.get("name"), str):
+            continue
+        identity = (username, repo["name"].lower())
+        if isinstance(repo.get("full_name"), str):
+            identity = _extract_github_entity(f'https://github.com/{repo["full_name"]}')
+        if repo.get("fork") is True:
+            forks.add(identity)
+        elif repo.get("fork") is False:
+            originals.add(identity)
+    originals.difference_update(forks)
+    originals = {identity for identity in originals if all(identity)}
+    forks = {identity for identity in forks if all(identity)}
+
+    candidates = [
+        (proj.get("title") or proj.get("name") or "Unnamed Project", _project_links(proj))
+        for proj in projects if isinstance(proj, dict)
+    ]
+    if not candidates:
+        candidates = [(url, [url]) for url in project_repos]
+
+    scores: list[float] = []
+    verified: list[str] = []
+    unverified: list[str] = []
+    forked: list[str] = []
+    for name, links in candidates:
+        identities = {_extract_github_entity(url) for url in links}
+        if identities & originals:
+            verified.append(name)
+            scores.append(100.0)
+        elif identities & forks:
+            unverified.append(name)
+            forked.append(name)
+            scores.append(40.0)
+        else:
+            unverified.append(name)
+            scores.append(40.0 if telemetry or any(repo for _, repo in identities) else 0.0)
+
+    average = round(sum(scores) / len(scores), 1) if scores else 0.0
+    if scores:
+        score = average
+    elif originals:
         score = 60.0
-
-    return min(100.0, score)
+    else:
+        score = 40.0 if profile_repos else 0.0
+    return score, {
+        "is_authenticated": bool(telemetry),
+        "verified_projects": verified,
+        "unverified_projects": unverified,
+        "forked_projects": forked,
+        "project_count": len(scores),
+        "average_score": average,
+    }
 
 
 def _score_live_deployments(live_demos: list[str]) -> float:
@@ -139,18 +209,13 @@ def _score_live_deployments(live_demos: list[str]) -> float:
     return 0.0
 
 
-def _score_problem_solving(
-    competitive_profiles: dict[str, str],
-    portfolio_urls: list[str],
-) -> float:
+def _score_problem_solving(competitive_profiles: dict[str, str]) -> float:
     """Score competitive coding and problem-solving profiles."""
     num_profiles = len(competitive_profiles)
     if num_profiles >= 2:
         return 100.0
-    elif num_profiles == 1:
+    if num_profiles == 1:
         return 80.0
-    elif portfolio_urls:
-        return 40.0
     return 0.0
 
 
@@ -170,39 +235,42 @@ def score_proof_of_work(
     custom_weights: Optional[dict[str, float]] = None,
 ) -> dict:
     """Compute unified proof-of-work score across repos, demos, and competitions."""
-    if custom_weights and isinstance(custom_weights, dict):
-        base_weights = custom_weights
-        preset_name = "custom"
-    else:
-        preset_name = preset.lower() if preset else "balanced"
-        base_weights = ROLE_PRESETS.get(preset_name, ROLE_PRESETS["balanced"])
-
-    weights = {
-        "code_repos": float(base_weights.get("code_repos", 0.0)),
-        "live_deployments": float(base_weights.get("live_deployments", 0.0)),
-        "problem_solving": float(base_weights.get("problem_solving", 0.0)),
-        "hackathons": float(base_weights.get("hackathons", 0.0)),
-    }
-
-    total_w = sum(weights.values())
-    if total_w > 0:
-        norm_weights = {k: v / total_w for k, v in weights.items()}
-    else:
-        norm_weights = {k: 0.25 for k in weights}
+    norm_weights, preset_name = resolve_weights(
+        presets=ROLE_PRESETS,
+        keys=("code_repos", "live_deployments", "problem_solving", "hackathons"),
+        default_weights={k: 0.25 for k in ("code_repos", "live_deployments", "problem_solving", "hackathons")},
+        preset=preset,
+        custom_weights=custom_weights,
+    )
 
     signals = harvest_proof_signals(candidate_data)
 
+    github_telemetry = (
+        candidate_data.get("github_telemetry")
+        if isinstance(candidate_data, dict)
+        else None
+    )
+
+    projects = (
+        candidate_data.get("projects", [])
+        if isinstance(candidate_data, dict)
+        else []
+    )
+
+    code_repos_score, github_audit = _score_projects_with_averaging(
+        projects=projects,
+        profile_repos=signals["profile_repos"],
+        project_repos=signals["project_repos"],
+        telemetry=github_telemetry,
+    )
+
     sub_scores = {
-        "code_repos": _score_code_repos(
-            profile_repos=signals["profile_repos"],
-            project_repos=signals["project_repos"],
-        ),
+        "code_repos": code_repos_score,
         "live_deployments": _score_live_deployments(
             live_demos=signals["live_demos"],
         ),
         "problem_solving": _score_problem_solving(
             competitive_profiles=signals["competitive_profiles"],
-            portfolio_urls=signals["portfolio_urls"],
         ),
         "hackathons": _score_hackathons(
             hackathon_mentions=signals["hackathon_mentions"],
@@ -224,6 +292,6 @@ def score_proof_of_work(
             "live_demos": signals["live_demos"],
             "competitive_profiles": signals["competitive_profiles"],
             "hackathons_detected": signals["hackathon_mentions"],
-            "portfolio_urls": signals["portfolio_urls"],
+            "github_verification": github_audit,
         },
     }

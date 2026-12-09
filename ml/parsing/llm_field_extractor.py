@@ -1,10 +1,15 @@
-#Dispatches a 4-worker thread pool to extract structured data for Skills, Education, Projects, and Experience in parallel, extracting all work experience entries in a single batch prompt.
+# Dispatches a 4-worker thread pool to extract structured data for Skills, Education, Projects, and Experience in parallel, extracting all work experience entries in a single batch prompt.
 
-import logging
+from pydantic import BaseModel
 
-from ml.parsing.llm import call_llm, parse_json_response
-
-logger = logging.getLogger(__name__)
+from ml.parsing.llm import call_llm_json
+from ml.parsing.schema_validator import (
+    EducationEntry,
+    LLMExperienceEntry,
+    ProjectEntry,
+    SkillEntry,
+    validate_section_entries,
+)
 
 
 def _partial_failure(raw_text: str) -> dict:
@@ -12,32 +17,26 @@ def _partial_failure(raw_text: str) -> dict:
     return {"extraction_failed": True, "raw_text": raw_text}
 
 
-def _llm_extract(prompt: str, expected_top_key: str, raw_text: str) -> dict:
-    """Generic LLM call and parse with single retry."""
-    for attempt in range(2):
-        try:
-            raw_response = call_llm(prompt)
-            parsed = parse_json_response(raw_response)
-            if parsed is not None and expected_top_key in parsed:
-                return parsed
-            logger.warning(
-                "llm_field_extractor: attempt %d — missing key '%s' in response",
-                attempt + 1, expected_top_key,
-            )
-        except ValueError as exc:
-            # LLM not configured / missing API key — fail immediately without retrying
-            logger.info("llm_field_extractor: LLM not configured (%s) — returning failure marker", exc)
-            return _partial_failure(raw_text)
-        except Exception as exc:
-            logger.warning(
-                "llm_field_extractor: attempt %d failed with %s: %s",
-                attempt + 1, type(exc).__name__, exc,
-            )
+def _llm_extract(prompt: str, key: str, raw_text: str, model: type[BaseModel]) -> dict:
+    """Call LLM JSON extractor with retry and return partial-failure marker if unavailable."""
+    best_partial = None
+    best_count = 0
 
-    logger.warning(
-        "llm_field_extractor: both attempts failed for key '%s'", expected_top_key
+    def validate(data: dict) -> bool:
+        nonlocal best_partial, best_count
+        entries, complete = validate_section_entries(data, key, model)
+        if len(entries) > best_count:
+            best_partial = data
+            best_count = len(entries)
+        return complete
+
+    parsed = call_llm_json(
+        prompt,
+        required_key=key,
+        context=f"llm_field_extractor[{key}]",
+        response_validator=validate,
     )
-    return _partial_failure(raw_text)
+    return parsed or best_partial or _partial_failure(raw_text)
 
 
 # Skills extraction
@@ -65,7 +64,7 @@ def extract_skills(skills_raw: str) -> dict:
         return {"skills": []}
 
     prompt = _SKILLS_PROMPT_TEMPLATE.format(section_text=skills_raw)
-    return _llm_extract(prompt, "skills", skills_raw)
+    return _llm_extract(prompt, "skills", skills_raw, SkillEntry)
 
 
 # Education extraction
@@ -94,7 +93,7 @@ def extract_education(education_raw: str) -> dict:
         return {"education": []}
 
     prompt = _EDUCATION_PROMPT_TEMPLATE.format(section_text=education_raw)
-    return _llm_extract(prompt, "education", education_raw)
+    return _llm_extract(prompt, "education", education_raw, EducationEntry)
 
 
 # Projects extraction
@@ -126,7 +125,7 @@ def extract_projects(projects_raw: str) -> dict:
         return {"projects": []}
 
     prompt = _PROJECTS_PROMPT_TEMPLATE.format(section_text=projects_raw)
-    return _llm_extract(prompt, "projects", projects_raw)
+    return _llm_extract(prompt, "projects", projects_raw, ProjectEntry)
 
 
 # Experience extraction
@@ -157,5 +156,5 @@ def extract_experience_fields(experience_block_text: str) -> dict:
         return {"experience": []}
 
     prompt = _EXPERIENCE_PROMPT_TEMPLATE.format(section_text=experience_block_text)
-    return _llm_extract(prompt, "experience", experience_block_text)
+    return _llm_extract(prompt, "experience", experience_block_text, LLMExperienceEntry)
 

@@ -1,18 +1,13 @@
 """Unified skill scoring engine combining alias mapping, fuzzy matching, and graph expansion."""
 
 import logging
-import re
-import sys
-from pathlib import Path
 from typing import Optional, Union
 
-# Ensure repository root is on sys.path when executed directly as a script
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
-
 from rapidfuzz import fuzz, process
+
+from ml.parsing.skills_parser import parse_skills_block
 from ml.resources.skill_aliases import resolve_skill_alias
+from ml.scoring.common import normalize_job_skills
 from ml.scoring.graph_expansion_scorer import compute_graph_expansion_score
 
 logger = logging.getLogger(__name__)
@@ -30,48 +25,6 @@ def _deduplicate_preserve_order(items: list[str]) -> list[str]:
             seen.add(lower)
             result.append(item)
     return result
-
-
-def _parse_skills_block(skills_block_raw: str) -> list[str]:
-    """Parse raw skills section text into a list of cleaned skill names."""
-    if not skills_block_raw or not skills_block_raw.strip():
-        return []
-
-    skills: list[str] = []
-    seen_lower: set[str] = set()
-
-    for line in skills_block_raw.split("\n"):
-        line = line.strip()
-        if not line:
-            continue
-
-        # Strip bullet prefixes and category headers (e.g. "Languages:")
-        line = re.sub(r"^\s*[-•*]\s+", "", line)
-        colon_match = re.match(r"^[A-Za-z0-9\s&/\-]+\s*:\s*", line)
-        if colon_match:
-            line = line[colon_match.end():]
-        line = re.sub(r"^\s*[-•*]\s+", "", line)
-
-        # Normalize inline separators and split tokens
-        line = re.sub(r"\s+[-•*]\s+", " | ", line)
-        tokens = re.split(r"\s*[|;,]\s*", line)
-
-        for token in tokens:
-            token = token.strip()
-            if not token:
-                continue
-
-            # Strip parenthetical annotations (e.g. "Python (3 years)")
-            token = re.sub(r"\s*\([^)]*\)\s*$", "", token).strip("-•* \t")
-            if not token:
-                continue
-
-            lower = token.lower()
-            if lower not in seen_lower:
-                seen_lower.add(lower)
-                skills.append(token)
-
-    return skills
 
 
 def _canonicalise_skill_list(
@@ -117,7 +70,7 @@ def extract_all_candidate_skills(
 
     # Case A: candidate_data is a raw string
     if isinstance(candidate_data, str):
-        return _parse_skills_block(candidate_data)
+        return parse_skills_block(candidate_data)
 
     # Case B: candidate_data is a list (strings or dicts)
     if isinstance(candidate_data, list):
@@ -165,22 +118,11 @@ def extract_all_candidate_skills(
 
         # 4. Fallback: if nothing harvested yet, parse raw skills block
         if not collected and candidate_data.get("skills_block_raw"):
-            collected.extend(_parse_skills_block(candidate_data["skills_block_raw"]))
+            collected.extend(parse_skills_block(candidate_data["skills_block_raw"]))
 
-    # Clean and deduplicate case-insensitively while preserving original casing
-    cleaned_skills: list[str] = []
-    seen_lower: set[str] = set()
-
-    for skill in collected:
-        s = skill.strip("-•* \t")
-        if not s:
-            continue
-        lower = s.lower()
-        if lower not in seen_lower:
-            seen_lower.add(lower)
-            cleaned_skills.append(s)
-
-    return cleaned_skills
+    return _deduplicate_preserve_order(
+        [s.strip("-•* \t") for s in collected if s and str(s).strip("-•* \t")]
+    )
 
 
 # Direct Matching Helper
@@ -189,10 +131,9 @@ def compute_direct_skill_matches(
     candidate_skills: list[str],
     required_skills: list[str],
     preferred_skills: list[str],
-) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str], list[str]]:
     """Match candidate skills against JD vocabulary using aliases and rapidfuzz."""
-    jd_required_resolved = [resolve_skill_alias(s) for s in (required_skills or []) if s and s.strip()]
-    jd_preferred_resolved = [resolve_skill_alias(s) for s in (preferred_skills or []) if s and s.strip()]
+    jd_required_resolved, jd_preferred_resolved = normalize_job_skills(required_skills, preferred_skills)
     reference_vocab = _deduplicate_preserve_order(
         jd_required_resolved + jd_preferred_resolved
     )
@@ -200,7 +141,6 @@ def compute_direct_skill_matches(
     candidate_canonical = _canonicalise_skill_list(
         candidate_skills, reference_vocab, score_cutoff=82
     )
-    candidate_canonical = _deduplicate_preserve_order(candidate_canonical)
     candidate_set_lower = {s.lower() for s in candidate_canonical}
 
     matched_required = [s for s in jd_required_resolved if s.lower() in candidate_set_lower]
@@ -208,7 +148,7 @@ def compute_direct_skill_matches(
     matched_preferred = [s for s in jd_preferred_resolved if s.lower() in candidate_set_lower]
     missing_preferred = [s for s in jd_preferred_resolved if s.lower() not in candidate_set_lower]
 
-    return matched_required, missing_required, matched_preferred, missing_preferred, candidate_canonical
+    return matched_required, missing_required, matched_preferred, missing_preferred
 
 
 # Main Unified Skill Scorer
@@ -223,9 +163,7 @@ def score_candidate_skills(
     graph_depth_penalty: float = 0.5,
 ) -> dict:
     """Compute unified skill score with direct matches, audit metrics, and graph expansion."""
-    preferred_skills = preferred_skills or []
-    req_skills = [s.strip() for s in (required_skills or []) if s and s.strip()]
-    pref_skills = [s.strip() for s in preferred_skills if s and s.strip()]
+    req_skills, pref_skills = normalize_job_skills(required_skills, preferred_skills)
 
     # Normalize weights
     total_w = required_weight + preferred_weight
@@ -239,8 +177,9 @@ def score_candidate_skills(
     candidate_skills = extract_all_candidate_skills(candidate_data)
 
     # Empty inputs guard
-    if not candidate_skills:
-        logger.warning("score_candidate_skills: No candidate skills found.")
+    if not candidate_skills or not (req_skills or pref_skills):
+        if not candidate_skills and (req_skills or pref_skills):
+            logger.warning("score_candidate_skills: No candidate skills found.")
         empty_audit = {
             "matched_required": [],
             "missing_required": req_skills,
@@ -249,19 +188,11 @@ def score_candidate_skills(
             "matched_preferred": [],
             "missing_preferred": pref_skills,
         }
-        empty_breakdown = {
-            "direct_matches": [],
-            "graph_recovered": [],
-            "unrecovered_missing": req_skills,
-            "preferred_matched": [],
-            "preferred_missing": pref_skills,
-        }
         return {
             "skill_score": 0.0,
             "required_effective_score": 0.0,
             "preferred_score": 0.0,
             "audit": empty_audit,
-            "breakdown": empty_breakdown,
             "metadata": {
                 "candidate_skills_count": 0,
                 "required_count": len(req_skills),
@@ -271,14 +202,13 @@ def score_candidate_skills(
         }
 
     # Direct fuzzy matching
-    matched_required, missing_required, matched_preferred, missing_preferred, _ = compute_direct_skill_matches(
+    matched_required, missing_required, matched_preferred, missing_preferred = compute_direct_skill_matches(
         candidate_skills=candidate_skills,
         required_skills=req_skills,
         preferred_skills=pref_skills,
     )
 
     graph_recovered_items: list[dict] = []
-    unrecovered_missing: list[str] = []
     recovered_partial_credits: float = 0.0
 
     if missing_required:
@@ -292,18 +222,16 @@ def score_candidate_skills(
         expansions = expansion_res.get("expansions", [])
         for exp in expansions:
             score = exp.get("partial_score", 0.0)
-            missing_name = exp.get("missing_skill", "")
             if score > 0.0:
                 recovered_partial_credits += score
                 graph_recovered_items.append({
-                    "missing_skill": missing_name,
+                    "missing_skill": exp.get("missing_skill", ""),
                     "matched_via": exp.get("matched_via"),
                     "via_path": exp.get("via_path"),
                     "credit": round(score, 3),
                     "hop_depth": exp.get("hop_depth"),
                 })
-            else:
-                unrecovered_missing.append(missing_name)
+        unrecovered_missing = expansion_res.get("skills_unrecovered", [])
     else:
         unrecovered_missing = []
 
@@ -330,12 +258,9 @@ def score_candidate_skills(
         skill_score = (w_req * required_effective_score) + (w_pref * preferred_score)
     elif num_req > 0:
         skill_score = required_effective_score
-    elif num_pref > 0:
-        skill_score = preferred_score
     else:
-        skill_score = 100.0
+        skill_score = preferred_score
 
-    # Dual contract: "audit" for composite_scorer / frontend, and "breakdown" for backward compatibility
     audit_data = {
         "matched_required": matched_required,
         "missing_required": missing_required,
@@ -345,20 +270,11 @@ def score_candidate_skills(
         "missing_preferred": missing_preferred,
     }
 
-    breakdown_data = {
-        "direct_matches": matched_required,
-        "graph_recovered": graph_recovered_items,
-        "unrecovered_missing": unrecovered_missing,
-        "preferred_matched": matched_preferred,
-        "preferred_missing": missing_preferred,
-    }
-
     return {
         "skill_score": round(skill_score, 1),
         "required_effective_score": round(required_effective_score, 1),
         "preferred_score": round(preferred_score, 1),
         "audit": audit_data,
-        "breakdown": breakdown_data,
         "metadata": {
             "candidate_skills_count": len(candidate_skills),
             "required_count": num_req,

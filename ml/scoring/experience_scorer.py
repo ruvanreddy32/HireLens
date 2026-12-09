@@ -1,11 +1,7 @@
-import sys
-from pathlib import Path
+from collections import defaultdict
 from typing import Optional
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
-
+from ml.parsing.experience_parser import compute_total_experience_months
 from ml.resources.experience_scoring_patterns import (
     SENIORITY_PATTERNS,
     SENIORITY_NAME_TO_LEVEL,
@@ -14,6 +10,7 @@ from ml.resources.experience_scoring_patterns import (
     STABILITY_TENURE_BINS,
     EXPERIENCE_ROLE_PRESETS,
 )
+from ml.scoring.common import resolve_weights
 
 
 def detect_candidate_seniority(experience_entries: list[dict]) -> tuple[int, str]:
@@ -51,21 +48,10 @@ def score_tenure_fit(
     target_yoe: Optional[float] = None,
 ) -> float:
     """Score career tenure against target YoE."""
-    if target_yoe is None:
+    if not target_yoe:
         return 100.0
 
     target_months = max(0.0, float(target_yoe) * 12.0)
-
-    # Entry-level / fresher roles (0 YoE target)
-    if target_months == 0.0:
-        if total_experience_months <= 12:
-            return 100.0
-        elif total_experience_months <= 24:
-            return 90.0
-        elif total_experience_months <= 36:
-            return 80.0
-        else:
-            return 70.0
 
     if total_experience_months >= target_months:
         return 100.0
@@ -95,19 +81,30 @@ def score_stability(experience_entries: list[dict]) -> tuple[float, float, int]:
     if not experience_entries or not isinstance(experience_entries, list):
         return 100.0, 0.0, 0
 
-    valid_entries = []
-    for entry in experience_entries:
-        if isinstance(entry, dict) and entry.get("duration_months") is not None:
-            months = max(1, int(entry["duration_months"]))
-            valid_entries.append(months)
+    dated_roles = defaultdict(list)
+    undated_months = defaultdict(int)
+    for index, entry in enumerate(experience_entries):
+        if not isinstance(entry, dict):
+            continue
+        company = " ".join((entry.get("company") or "").casefold().split())
+        key = company or index
+        if compute_total_experience_months([entry]):
+            dated_roles[key].append(entry)
+        elif entry.get("duration_months"):
+            undated_months[key] += int(entry["duration_months"])
 
-    company_count = len(valid_entries)
+    company_months = [
+        compute_total_experience_months(dated_roles.get(key, [])) + undated_months.get(key, 0)
+        for key in dated_roles.keys() | undated_months.keys()
+    ]
+
+    company_count = len(company_months)
 
     if company_count <= 1:
-        avg_months = float(valid_entries[0]) if company_count == 1 else 0.0
+        avg_months = float(company_months[0]) if company_count == 1 else 0.0
         return 100.0, avg_months, company_count
 
-    avg_tenure = sum(valid_entries) / company_count
+    avg_tenure = sum(company_months) / company_count
 
     score = 20.0
     for threshold, pts in STABILITY_TENURE_BINS:
@@ -126,26 +123,13 @@ def score_experience(
     custom_weights: Optional[dict[str, float]] = None,
 ) -> dict:
     """Compute unified experience score using tenure, seniority, and stability."""
-    if custom_weights and isinstance(custom_weights, dict):
-        base_weights = custom_weights
-        preset_name = "custom"
-    else:
-        preset_name = preset.lower() if preset else "balanced"
-        base_weights = EXPERIENCE_ROLE_PRESETS.get(
-            preset_name, EXPERIENCE_ROLE_PRESETS["balanced"]
-        )
-
-    weights = {
-        "tenure_fit": float(base_weights.get("tenure_fit", 0.0)),
-        "seniority_fit": float(base_weights.get("seniority_fit", 0.0)),
-        "stability": float(base_weights.get("stability", 0.0)),
-    }
-
-    total_w = sum(weights.values())
-    if total_w > 0:
-        norm_weights = {k: v / total_w for k, v in weights.items()}
-    else:
-        norm_weights = {"tenure_fit": 0.50, "seniority_fit": 0.30, "stability": 0.20}
+    norm_weights, preset_name = resolve_weights(
+        presets=EXPERIENCE_ROLE_PRESETS,
+        keys=("tenure_fit", "seniority_fit", "stability"),
+        default_weights={"tenure_fit": 0.50, "seniority_fit": 0.30, "stability": 0.20},
+        preset=preset,
+        custom_weights=custom_weights,
+    )
 
     experience_entries = candidate_data.get("experience_entries", [])
     total_months = int(candidate_data.get("total_experience_months", 0))

@@ -3,17 +3,33 @@
 import re
 import unicodedata
 
-from ml.resources.sanitizer_maps import UNICODE_REPLACEMENTS as _UNICODE_REPLACEMENTS
+# Common PDF typographic replacements (quotes, dashes, bullets, zero-width chars)
+_TYPOGRAPHIC_TRANS = str.maketrans({
+    "\u2018": "'", "\u2019": "'",
+    "\u201c": '"', "\u201d": '"',
+    "\u2013": "-", "\u2014": "-",
+    "\u2022": "-", "\u25cf": "-", "\u25cb": "-",
+    "\u25aa": "-", "\u25ab": "-", "\u25b8": "-",
+    "\u2023": "-", "\u00b7": "-", "\u00a0": " ",
+})
 
 
 def normalize_unicode(text):
-    """Normalize unicode characters and replace non-standard symbols."""
-    for char, replacement in _UNICODE_REPLACEMENTS.items():
-        text = text.replace(char, replacement)
+    """Normalize unicode characters, decompose ligatures, and clean symbols."""
+    if not text:
+        return ""
+
+    # Decompose typographic ligatures (fi, fl, ffi) natively in C via NFKD
+    text = unicodedata.normalize("NFKD", text)
+
+    # Standardize quotation marks, dashes, bullets, and arrows
+    text = text.translate(_TYPOGRAPHIC_TRANS).replace("\u2192", "->")
+
+    # Strip zero-width non-printable characters and BOM
+    text = re.sub(r"[\u200b-\u200d\ufeff]", "", text)
 
     # NFC normalize remaining characters (compose accented chars)
-    text = unicodedata.normalize("NFC", text)
-    return text
+    return unicodedata.normalize("NFC", text)
 
 
 def clean_line_breaks(text):
@@ -34,13 +50,8 @@ def clean_line_breaks(text):
     return text.strip()
 
 
-def sanitize_text(raw_text, pages_data=None):
+def sanitize_text(raw_text: str) -> str:
     """Run full text sanitization pipeline on resume text (Unicode normalization & line breaks)."""
-    if not raw_text and pages_data:
-        from ml.parsing.pdf_extractor import _format_pages_data_to_text
-        raw_text = _format_pages_data_to_text(pages_data)
-
     text = normalize_unicode(raw_text or "")
-    text = clean_line_breaks(text)
-    return text
+    return clean_line_breaks(text)
 
