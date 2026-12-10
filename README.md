@@ -1,275 +1,115 @@
-<p align="center">
-  <h1 align="center">HireLens</h1>
-  <p align="center">
-    <strong>AI-powered technical hiring platform with transparent, 4-pillar candidate evaluation</strong>
-  </p>
-  <p align="center">
-    <em>Built for Engineering Managers, Tech Leads, and Technical Recruiters who need signal — not noise.</em>
-  </p>
-</p>
+# HireLens
 
-<br/>
+HireLens is a technical hiring platform that parses resumes and ranks applicants against job requirements. A NestJS API queues resume processing with BullMQ, and FastAPI evaluates candidates across skills, experience, projects, and proof of work. Recruiters can adjust how much each category contributes to the ranking.
 
-> **HireLens** replaces opaque ATS keyword matching with a deterministic, multi-dimensional scoring engine. Every candidate is evaluated across **Skills**, **Experience**, **Projects**, and **Proof of Work** — the four pillars that actually predict engineering capability.
+## Demo
 
----
+Run the [local walkthrough](#try-the-workflow) to post a job, submit a PDF resume, and review the resulting evaluation as a recruiter.
 
-## ✨ Key Features
+## Architecture
 
-| Area | Highlights |
-|---|---|
-| **4-Pillar Scoring** | Weighted evaluation across Skills, Experience, Projects & Proof of Work with configurable role presets (balanced, skill-heavy, experience-heavy, etc.) |
-| **Smart Resume Parsing** | LLM-powered PDF parsing pipeline — extracts structured sections, skills, experience timelines, and project details with schema validation |
-| **Cohort Ranking** | Rank an entire applicant pool against a JD in one call, with knockout gates for hard requirements |
-| **Dual-Role UX** | Separate Job Seeker and Recruiter dashboards with role-based routing and guards |
-| **Async Processing** | Resume uploads flow through S3 → BullMQ → ML service for non-blocking, background parsing |
-| **Candidate Insights** | Per-candidate breakdowns with pillar scores, match tier badges, strengths/gaps analysis, and recruiter notes & bookmarks |
+![HireLens architecture showing the web app, NestJS API and worker, Redis-backed queue, PostgreSQL, resume storage, and FastAPI](docs/assets/hirelens-architecture.svg)
 
----
+React calls the NestJS API. The API and its BullMQ worker run in the same NestJS application. Redis backs the job queues, PostgreSQL stores application state and evaluations, and PDFs live in S3 or local storage(if S3 is not configured). A separate FastAPI service parses resumes, scores applications, and reweights saved scores.
 
-## 🏗️ Architecture
+## How an application is processed
 
-```
-┌──────────────────────────────────────────────────────────┐
-│                     React Frontend                       │
-│            Vite · React 19 · Redux Toolkit               │
-│                  Tailwind CSS · Router                   │
-└──────────────────┬──────────────────┬────────────────────┘
-                   │  REST API        │
-┌──────────────────▼──────────────────▼────────────────────┐
-│                    NestJS Backend                         │
-│     Auth (JWT) · Jobs · Resumes · Storage (S3)           │
-│           Prisma ORM · BullMQ Workers                    │
-└────┬──────────────┬─────────────────┬────────────────────┘
-     │              │                 │
-     ▼              ▼                 ▼
- PostgreSQL      Redis           FastAPI ML
-                (Queue)          Service
-                              ┌──────────────┐
-                              │  PDF Parsing  │
-                              │  LLM Extract  │
-                              │  4-Pillar     │
-                              │  Scorer       │
-                              │  Cohort Rank  │
-                              └──────────────┘
+1. A job seeker applies with a new PDF or a resume they already uploaded. The API saves the application in `PROCESSING` and queues a `score-application` job.
+2. The worker reuses a usable saved parse when available. Otherwise it reads the PDF and calls FastAPI to parse it. It then sends the parsed resume and job requirements to FastAPI for scoring.
+3. The worker saves the four scores and their evidence, then changes the application to `APPLIED` if it is still in `PROCESSING`.
+4. When the recruiter opens **Candidate Review**, the API applies the job's weights to the saved evaluations. Provisional evaluations remain visible for review without a rank.
+
+## Design decisions
+
+- **Queue parsing and scoring.** The API returns the application after saving it and enqueueing the job, so the request can finish while the worker processes the PDF. The UI needs to represent the `PROCESSING` state, and the backend needs a way to retry failures.
+- **Replay failed jobs with state checks.** The worker uses exponential backoff and sends terminal failures to a dead-letter queue (DLQ). Admin replay checks the record's current status before requeueing. The worker also checks the status when writing results, so an application withdrawn during processing stays withdrawn.
+- **Store scores and calculate ranks on read.** FastAPI reweights the saved category scores when a recruiter opens the ranking. This lets recruiters tune weights without processing the PDFs again, at the cost of a FastAPI call on the ranking read path.
+
+See the [design decisions log](docs/DesignDecisions.md) for more context.
+
+## Run locally
+
+Use Node.js 24, Python 3.10 or newer, and Docker with Compose. Run the following from the repository root unless a command changes directories.
+
+### 1. Install dependencies and start infrastructure
+
+```sh
+npm ci
+npm run build:contracts
+docker compose up -d --wait
 ```
 
----
+Create `backend/.env` with the local Compose settings. Choose two distinct values for the JWT secrets.
 
-## 📂 Project Structure
-
-```
-HireLens/
-├── frontend/              # React SPA (Vite + Tailwind)
-│   └── src/
-│       ├── components/    # Layout, UI, recruiter components
-│       ├── pages/         # Auth, Job Seeker, Recruiter pages
-│       ├── store/         # Redux Toolkit slices
-│       ├── router/        # Route definitions & RoleGuard
-│       ├── services/      # API service layer
-│       └── utils/         # Helpers (PDF, etc.)
-│
-├── backend/               # NestJS API server
-│   ├── prisma/            # Schema & migrations (PostgreSQL)
-│   └── src/
-│       ├── auth/          # JWT auth (signup, login, guards)
-│       ├── jobs/          # CRUD, applications, candidate management
-│       ├── resumes/       # Upload, BullMQ processor, parsed data
-│       ├── ml/            # ML service HTTP bridge
-│       ├── storage/       # S3 file storage adapter
-│       └── prisma/        # Prisma client module
-│
-├── ml/                    # Python ML engine
-│   ├── api/               # FastAPI routes & schemas
-│   ├── parsing/           # Resume PDF → structured JSON pipeline
-│   │   ├── pdf_extractor.py
-│   │   ├── text_sanitizer.py
-│   │   ├── section_segmenter.py
-│   │   ├── experience_parser.py
-│   │   ├── llm_segmenter.py
-│   │   ├── llm_field_extractor.py
-│   │   └── schema_validator.py
-│   ├── scoring/           # 4-pillar evaluation engine
-│   │   ├── skill_scorer.py
-│   │   ├── experience_scorer.py
-│   │   ├── project_scorer.py
-│   │   ├── proof_of_work_scorer.py
-│   │   └── composite_scorer.py
-│   ├── resources/         # Patterns, aliases, graph config
-│   └── tests/             # Pytest suite for all scorers + API
-│
-├── docs/                  # Design decisions & UI specs
-├── tests/                 # Sample resume PDFs for testing
-├── docker-compose.yml     # Redis service
-└── .env                   # Root-level env (Groq API config)
+```dotenv
+DATABASE_URL=postgresql://postgres:password@localhost:5433/Hirelens
+JWT_SECRET=replace-with-a-local-access-secret
+JWT_REFRESH_SECRET=replace-with-a-different-local-refresh-secret
+REDIS_HOST=127.0.0.1
+REDIS_PORT=6379
+ML_SERVICE_URL=http://127.0.0.1:8000
+STORAGE_DRIVER=local
 ```
 
----
+### 2. Start FastAPI
 
-## 🛠️ Tech Stack
-
-| Layer | Technology |
-|---|---|
-| **Frontend** | React 19, Vite 8, Redux Toolkit, React Router 7, Tailwind CSS 3 |
-| **Backend** | NestJS 11, TypeScript, Prisma 7 (PostgreSQL), Passport JWT, BullMQ |
-| **ML Service** | Python, FastAPI, Groq LLM API, pdfplumber/PyMuPDF |
-| **Queue** | Redis 7 (via BullMQ) |
-| **Storage** | AWS S3 |
-| **Database** | PostgreSQL |
-| **Infra** | Docker Compose (Redis) |
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-- **Node.js** ≥ 18
-- **Python** ≥ 3.10
-- **PostgreSQL** running locally or remote
-- **Redis** (via Docker or local install)
-- **AWS S3** bucket configured (for resume storage)
-
-### 1. Clone & Install
-
-```bash
-git clone https://github.com/ruvanreddy32/HireLens.git
-cd HireLens
+```sh
+python -m venv .venv
 ```
 
-### 2. Start Redis
+Activate the virtual environment with `.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash. Then run the following in the same terminal.
 
-```bash
-docker compose up -d
+```sh
+python -m pip install -r ml/requirements.txt
+python -m uvicorn ml.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 3. Backend Setup
+Open [FastAPI health](http://127.0.0.1:8000/health) and look for `"status": "healthy"`. The [FastAPI reference](http://127.0.0.1:8000/docs) lists the parsing, scoring, and ranking request schemas.
 
-```bash
+### 3. Start NestJS
+
+In a second terminal, run these commands against the local database.
+
+```sh
 cd backend
-npm install
-
-# Configure environment
-cp .env.example .env   # Edit with your DB URL, JWT secret, AWS creds, etc.
-
-# Run Prisma migrations
-npx prisma migrate dev
-
-# (Optional) Seed sample data
-node seed.js
-
-# Start dev server (port 3000)
+npx prisma migrate deploy
+npx prisma generate
 npm run start:dev
 ```
 
-### 4. ML Service Setup
+### 4. Start React
 
-```bash
-# From project root
-python -m venv .venv
-.venv/Scripts/activate        # Windows
-# source .venv/bin/activate   # macOS/Linux
+In a third terminal, run this command from the repository root.
 
-pip install fastapi uvicorn pdfplumber pydantic httpx
-
-# Configure Groq API key in root .env
-# GROQ_API_KEY=your_key_here
-
-# Start ML service (port 8000)
-cd backend
-npm run start:ml
-# — or directly: python -m uvicorn ml.api.main:app --app-dir .. --host 127.0.0.1 --port 8000 --reload
+```sh
+npm run dev --workspace=frontend
 ```
 
-### 5. Frontend Setup
+Open [HireLens locally](http://localhost:5173). The local flow uses disk storage and can run without GitHub OAuth or Groq. To enable Groq-assisted extraction, set `GROQ_API_KEY` in a root `.env` before starting FastAPI.
 
-```bash
+### Try the workflow
+
+1. Create a recruiter account and publish an active job with a few required skills.
+2. Open a private browser window, create a job seeker account, and apply to the job with a PDF resume.
+3. Refresh the job seeker's application list until the application leaves `PROCESSING`. Back in the recruiter window, open **Candidate Review** for the job and inspect the evaluation. If a scoring section failed, the evaluation may appear as provisional.
+
+## Tests and benchmarks
+
+From the repository root, with the Node and Python dependencies installed, run the suites below.
+
+```sh
+npm run build:contracts
+npm run test:contracts
+npm run test:backend
+python -m pytest
+```
+
+Run the frontend ranking tests from the frontend workspace so Vite resolves imports from the frontend root.
+
+```sh
 cd frontend
-npm install
-
-# Start dev server (port 5173)
-npm run dev
+node --test tests/ranking.test.js
 ```
 
-### 6. Open the App
-
-Navigate to **http://localhost:5173** — login or sign up as a **Job Seeker** or **Recruiter**.
-
----
-
-## 🔌 API Endpoints
-
-### Backend (NestJS — `localhost:3000`)
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/auth/signup` | Register (Job Seeker / Recruiter) |
-| `POST` | `/auth/login` | JWT login |
-| `GET` | `/jobs` | Browse active jobs |
-| `POST` | `/jobs` | Create job posting (Recruiter) |
-| `POST` | `/resumes/upload` | Upload resume PDF → S3 + queue |
-| `GET` | `/resumes` | List user's resumes |
-
-### ML Service (FastAPI — `localhost:8000`)
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/health` | Health check |
-| `GET` | `/api/v1/presets` | Role presets & match tier thresholds |
-| `POST` | `/api/v1/parse-resume` | Parse PDF → structured JSON |
-| `POST` | `/api/v1/score` | Score candidate against JD |
-| `POST` | `/api/v1/parse-and-score` | Parse + score in one call |
-| `POST` | `/api/v1/rank` | Rank candidate cohort against JD |
-
-> Interactive docs available at **http://localhost:8000/docs** (Swagger UI)
-
----
-
-## 🧪 Running Tests
-
-```bash
-# ML engine tests
-cd ml
-python -m pytest tests/ -v
-
-# Backend tests
-cd backend
-npm run test
-```
-
----
-
-## 📊 Scoring Model
-
-HireLens evaluates candidates on **4 weighted pillars**:
-
-| Pillar | What It Measures |
-|---|---|
-| **Skills** | Keyword overlap, semantic similarity, skill-graph expansion, alias resolution |
-| **Experience** | Total years, role-level seniority, recency weighting |
-| **Projects** | Technical complexity, tech-stack alignment, scale/impact signals |
-| **Proof of Work** | Open-source contributions, publications, certifications, conference talks |
-
-Weights are configurable via **role presets** (`balanced`, `skill-heavy`, `experience-heavy`, etc.) or fully custom sliders on the recruiter dashboard. Every score includes a transparent breakdown — no black boxes.
-
----
-
-## 📄 Environment Variables
-
-| Variable | Service | Description |
-|---|---|---|
-| `DATABASE_URL` | Backend | PostgreSQL connection string |
-| `JWT_SECRET` | Backend | Secret for JWT token signing |
-| `ML_SERVICE_URL` | Backend | URL to FastAPI ML service (`http://127.0.0.1:8000`) |
-| `STORAGE_DRIVER` | Backend | `s3` or `local` |
-| `AWS_S3_BUCKET` | Backend | S3 bucket name |
-| `AWS_REGION` | Backend | AWS region |
-| `AWS_ACCESS_KEY_ID` | Backend | AWS credentials |
-| `AWS_SECRET_ACCESS_KEY` | Backend | AWS credentials |
-| `REDIS_HOST` | Backend | Redis host (default: `localhost`) |
-| `REDIS_PORT` | Backend | Redis port (default: `6379`) |
-| `GROQ_API_KEY` | ML | Groq API key for LLM-powered parsing |
-| `GROQ_MODEL` | ML | Groq model identifier |
-
----
+The [k6 load test guide](tests/k6/README.md) lists the local workloads, commands, and previously recorded results.
 
