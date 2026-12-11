@@ -19,12 +19,15 @@ from ml.api.schemas import (
     ParseAndScoreResponse,
     ParsedResumeResponse,
     ProofEvidence,
+    RankingRequest,
+    RankingResponse,
     ResumeMetadataResponse,
     ScoreCandidateRequest,
     SkillsAudit,
 )
 from ml.parsing.resume_parser import parse_resume
 from ml.scoring.composite_scorer import score_candidate_match
+from ml.scoring.ranking import resolve_macro_weights, reweight
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
@@ -132,6 +135,18 @@ async def parse_resume_endpoint(request: Request, file: UploadFile = File(...)):
 )
 def score_candidate_endpoint(payload: ScoreCandidateRequest):
     return _score(payload.candidate_data, payload.jd_profile, payload.macro_weights, payload.preset)
+
+
+@router.post("/reweight", response_model=RankingResponse, summary="Reweight saved pillar scores")
+def reweight_endpoint(payload: RankingRequest):
+    weights = resolve_macro_weights(payload.preset, payload.macro_weights, payload.has_skill_requirements)
+    return {
+        "effective_weights": weights,
+        "items": [
+            reweight(item.pillar_scores.model_dump(), weights, item.failed_scoring_sections)
+            for item in payload.items
+        ],
+    }
 
 
 @router.post(

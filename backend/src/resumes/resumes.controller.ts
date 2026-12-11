@@ -17,6 +17,11 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { Response } from 'express';
+import {
+  ResumeIdParamInput,
+  resumeIdParamSchema,
+} from '@hirelens/contracts';
+import { ZodValidationPipe } from 'src/common/pipes/zod-validator.pipe';
 import { ResumesService } from './resumes.service';
 import { AuthenticatedRequest } from 'src/auth/interfaces/authenticated-request.interface';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
@@ -75,9 +80,10 @@ export class ResumesController {
   @Roles('JOB_SEEKER')
   async setPrimary(
     @Req() req: AuthenticatedRequest,
-    @Param('id') resumeId: string,
+    @Param(new ZodValidationPipe(resumeIdParamSchema))
+    params: ResumeIdParamInput,
   ) {
-    return this.resumesService.setPrimaryResume(resumeId, req.user.userId);
+    return this.resumesService.setPrimaryResume(params.id, req.user.userId);
   }
 
   @Delete(':id')
@@ -85,9 +91,10 @@ export class ResumesController {
   @Roles('JOB_SEEKER')
   async deleteResume(
     @Req() req: AuthenticatedRequest,
-    @Param('id') resumeId: string,
+    @Param(new ZodValidationPipe(resumeIdParamSchema))
+    params: ResumeIdParamInput,
   ) {
-    return this.resumesService.deleteResume(resumeId, req.user.userId);
+    return this.resumesService.deleteResume(params.id, req.user.userId);
   }
 
   @Get(':id/file')
@@ -95,11 +102,12 @@ export class ResumesController {
   @Roles('JOB_SEEKER')
   async getResumeFile(
     @Req() req: AuthenticatedRequest,
-    @Param('id') resumeId: string,
+    @Param(new ZodValidationPipe(resumeIdParamSchema))
+    params: ResumeIdParamInput,
     @Res() res: Response,
   ) {
     const result = await this.resumesService.getResumeFile(
-      resumeId,
+      params.id,
       req.user.userId,
     );
 

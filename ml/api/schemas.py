@@ -289,6 +289,7 @@ class CandidateScoreResponse(ContractModel):
     pillar_scores: PillarScores
     evaluation_status: Literal["complete", "provisional"]
     failed_sections: list[Literal["skills", "projects", "experience"]]
+    failed_scoring_sections: list[Literal["skills", "projects", "experience"]]
     above_max_experience: bool | None = None
     pillar_details: PillarDetails
     executive_summary: ExecutiveSummary
@@ -303,6 +304,32 @@ class CandidateScoreResponse(ContractModel):
 class ErrorDetail(ContractModel):
     code: Literal["INVALID_REQUEST", "RESUME_UNREADABLE", "ML_INTERNAL_ERROR"]
     message: str
+
+
+class RankingItem(ContractModel):
+    pillar_scores: PillarScores
+    failed_scoring_sections: list[Literal["skills", "projects", "experience"]]
+
+
+class RankingRequest(ContractModel):
+    preset: MacroPreset = "balanced"
+    macro_weights: MacroWeights | None = None
+    has_skill_requirements: bool
+    items: list[RankingItem]
+
+
+class RankedScore(ContractModel):
+    match_score: float
+    sort_score: float
+    tier: Literal["exceptional", "strong", "moderate", "marginal", "weak"]
+    evaluation_status: Literal["complete", "provisional"]
+    failed_sections: list[Literal["skills", "projects", "experience"]]
+    recommendation: str
+
+
+class RankingResponse(ContractModel):
+    effective_weights: PillarScores
+    items: list[RankedScore]
 
 
 class ErrorResponse(ContractModel):

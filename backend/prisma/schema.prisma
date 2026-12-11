@@ -60,6 +60,7 @@ model Job {
   education       String?
   requiredSkills  String[]       @default([])
   preferredSkills String[]       @default([])
+  rankingConfig   Json           @default("{\"preset\":\"balanced\"}")
   minSalary       Int?
   maxSalary       Int?
   status          JobStatus      @default(ACTIVE)
@@ -98,9 +99,6 @@ model JobApplication {
   experienceScore   Float             @default(0)
   projectScore      Float             @default(0)
   proofOfWorkScore  Float             @default(0)
-
-  isKnockedOut      Boolean           @default(false)
-  knockedOutReasons String[]          @default([])
 
   parsedInfo        Json?
 

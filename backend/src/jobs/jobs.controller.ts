@@ -18,24 +18,33 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import {
+  addCandidateNoteSchema,
+  AddCandidateNoteInput,
+  applicationIdParamSchema,
+  ApplicationIdParamInput,
+  applicationParamsInput,
+  applicationParamsSchema,
+  applicationStatusInput,
+  applicationStatusSchema,
+  createJob,
+  createJobInput,
+  jobIdInput,
+  jobIdSchema,
+  noteParamsSchema,
+  NoteParamsInput,
+  updateJobInput,
+  updateJobSchema,
+  withdrawApplicationSchema,
+  WithdrawApplicationInput,
+} from '@hirelens/contracts';
 import { JobsService } from './jobs.service';
 import { AuthenticatedRequest } from 'src/auth/interfaces/authenticated-request.interface';
 import { ZodValidationPipe } from 'src/common/pipes/zod-validator.pipe';
-import { createJob, createJobInput } from './schema/create-job.schema';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { Roles } from 'src/auth/decorators/roles.decorator';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
-import { jobIdSchema, jobIdInput } from './schema/job-id.schema';
-import { updateJobInput, updateJobSchema } from './schema/update-job.schema';
 import { FileInterceptor } from '@nestjs/platform-express';
-import {
-  applicationParamsInput,
-  applicationParamsSchema,
-} from './schema/application-params.schema';
-import {
-  applicationStatusInput,
-  applicationStatusSchema,
-} from './schema/application-status.schema';
 
 @Controller('jobs')
 export class JobsController {
@@ -70,11 +79,13 @@ export class JobsController {
   @Roles('JOB_SEEKER')
   async withdrawApplication(
     @Req() req: AuthenticatedRequest,
-    @Param('applicationId') applicationId: string,
-    @Body() body: { reason?: string },
+    @Param(new ZodValidationPipe(applicationIdParamSchema))
+    params: ApplicationIdParamInput,
+    @Body(new ZodValidationPipe(withdrawApplicationSchema))
+    body: WithdrawApplicationInput,
   ) {
     return this.jobsService.withdrawApplication(
-      applicationId,
+      params.applicationId,
       req.user.userId,
       body?.reason,
     );
@@ -83,8 +94,8 @@ export class JobsController {
   @Get()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('JOB_SEEKER')
-  async getActiveJobs() {
-    return this.jobsService.getActiveJobs();
+  async getActiveJobs(@Req() req: AuthenticatedRequest) {
+    return this.jobsService.getActiveJobs(req.user.userId);
   }
 
   @Get(':jobId')
@@ -153,6 +164,16 @@ export class JobsController {
       file,
       resumeId,
     );
+  }
+
+  @Get(':jobId/ranking')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('RECRUITER')
+  getJobRanking(
+    @Req() req: AuthenticatedRequest,
+    @Param(new ZodValidationPipe(jobIdSchema)) params: jobIdInput,
+  ) {
+    return this.jobsService.getJobRanking(params.jobId, req.user.userId);
   }
 
   @Get(':jobId/applications')
@@ -233,18 +254,16 @@ export class JobsController {
   @Roles('RECRUITER')
   async addNote(
     @Req() req: AuthenticatedRequest,
-    @Param('jobId') jobId: string,
-    @Param('applicationId') applicationId: string,
-    @Body('noteText') noteText: string,
+    @Param(new ZodValidationPipe(applicationParamsSchema))
+    params: applicationParamsInput,
+    @Body(new ZodValidationPipe(addCandidateNoteSchema))
+    body: AddCandidateNoteInput,
   ) {
-    if (!noteText || !noteText.trim()) {
-      throw new BadRequestException('Note text is required');
-    }
     return this.jobsService.addCandidateNote(
-      jobId,
-      applicationId,
+      params.jobId,
+      params.applicationId,
       req.user.userId,
-      noteText.trim(),
+      body.noteText,
     );
   }
 
@@ -253,12 +272,12 @@ export class JobsController {
   @Roles('RECRUITER')
   async getNotes(
     @Req() req: AuthenticatedRequest,
-    @Param('jobId') jobId: string,
-    @Param('applicationId') applicationId: string,
+    @Param(new ZodValidationPipe(applicationParamsSchema))
+    params: applicationParamsInput,
   ) {
     return this.jobsService.getCandidateNotes(
-      jobId,
-      applicationId,
+      params.jobId,
+      params.applicationId,
       req.user.userId,
     );
   }
@@ -268,14 +287,12 @@ export class JobsController {
   @Roles('RECRUITER')
   async deleteNote(
     @Req() req: AuthenticatedRequest,
-    @Param('jobId') jobId: string,
-    @Param('applicationId') applicationId: string,
-    @Param('noteId') noteId: string,
+    @Param(new ZodValidationPipe(noteParamsSchema)) params: NoteParamsInput,
   ) {
     return this.jobsService.deleteCandidateNote(
-      jobId,
-      applicationId,
-      noteId,
+      params.jobId,
+      params.applicationId,
+      params.noteId,
       req.user.userId,
     );
   }

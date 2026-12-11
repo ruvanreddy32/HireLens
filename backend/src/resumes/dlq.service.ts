@@ -1,8 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ApplicationStatus } from '@prisma/client';
 import { Queue } from 'bullmq';
-import { error } from 'console';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 @Injectable()
@@ -45,31 +44,31 @@ export class DlqService {
       breakdown: { waiting, failed, completed },
     };
   }
-  async retryJob(dlqJobId:string){
-    const dlqJob=await this.dlqQueue.getJob(dlqJobId);
-    if(!dlqJob){
-      throw new NotFoundException(`dlq job ${dlqJobId} not found`);
+  async retryJob(dlqJobId: string) {
+    const dlqJob = await this.dlqQueue.getJob(dlqJobId);
+    if (!dlqJob) {
+      throw new NotFoundException(`DLQ job ${dlqJobId} not found`);
     }
-    const {jobName,jobData} = dlqJob.data||{};
-    if(!jobData || !jobName){
-      throw new BadRequestException(`dlq job ${dlqJobId} is missing job details`);
+    const { jobName, jobData } = dlqJob.data ?? {};
+    if (!jobData || !jobName) {
+      throw new BadRequestException(`DLQ job ${dlqJobId} is missing job details`);
     }
-    if(jobName=== 'parse-resume'){
-      await this.prisma.resume.update({
-        where:{id:jobData.resumeId},
-        data:{parseStatus:'processing'},
-      });
+
+    const replayId = `replay-${encodeURIComponent(dlqJobId)}`;
+    let newJob = await this.processingQueue.getJob(replayId);
+    if (!newJob) {
+      const rollback = await this.prepareReplay(jobName, jobData);
+      try {
+        newJob = await this.processingQueue.add(jobName, jobData, { jobId: replayId });
+      } catch (queueError) {
+        // The queue can accept the job even if the acknowledgement is lost.
+        newJob = await this.processingQueue.getJob(replayId).catch(() => undefined);
+        if (!newJob) {
+          await rollback();
+          throw queueError;
+        }
+      }
     }
-    if(jobName==='score-application'){
-      await this.prisma.jobApplication.update({
-        where:{id:jobData.applicationId},
-        data:{status:ApplicationStatus.PROCESSING},
-      });
-    }
-    else{
-      throw new BadRequestException(`upsupported dlq jobname :${jobName}`);
-    }
-    const newJob=await this.processingQueue.add(jobName,jobData);
 
     await dlqJob.remove();
     this.logger.log(`Retried DLQ job ${dlqJobId} (${jobName}) -> ${newJob.id}`);
@@ -77,7 +76,58 @@ export class DlqService {
       jobName,
       newJobId: newJob.id,
     };
+  }
 
+  private async prepareReplay(
+    jobName: string,
+    jobData: { resumeId?: string; applicationId?: string },
+  ): Promise<() => Promise<void>> {
+    if (jobName === 'parse-resume' && jobData.resumeId) {
+      const id = jobData.resumeId;
+      const result = await this.prisma.resume.updateMany({
+        // Lowercase was written by an earlier replay that never enqueued the job.
+        where: { id, parseStatus: { in: ['FAILED', 'processing'] } },
+        data: { parseStatus: 'PROCESSING' },
+      });
+      if (!result.count) {
+        throw new ConflictException('Only failed résumé parses can be replayed');
+      }
+      return async () => {
+        await this.prisma.resume.updateMany({
+          where: { id, parseStatus: 'PROCESSING' },
+          data: { parseStatus: 'FAILED' },
+        });
+      };
+    }
+    if (jobName === 'score-application' && jobData.applicationId) {
+      const id = jobData.applicationId;
+      const application = await this.prisma.jobApplication.findUnique({
+        where: { id },
+        select: { status: true, updatedAt: true, parsedInfo: true },
+      });
+      const info = application?.parsedInfo;
+      if (
+        application?.status !== ApplicationStatus.APPLIED ||
+        !info || typeof info !== 'object' || Array.isArray(info) ||
+        typeof info.scoringError !== 'string'
+      ) {
+        throw new ConflictException('Only failed application evaluations can be replayed');
+      }
+      const result = await this.prisma.jobApplication.updateMany({
+        where: { id, status: ApplicationStatus.APPLIED, updatedAt: application.updatedAt },
+        data: { status: ApplicationStatus.PROCESSING },
+      });
+      if (!result.count) {
+        throw new ConflictException('Application changed before replay');
+      }
+      return async () => {
+        await this.prisma.jobApplication.updateMany({
+          where: { id, status: ApplicationStatus.PROCESSING },
+          data: { status: ApplicationStatus.APPLIED },
+        });
+      };
+    }
+    throw new BadRequestException('DLQ job has an unsupported name or missing record ID');
   }
 
   async retryAll() {

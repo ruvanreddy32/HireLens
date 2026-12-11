@@ -1,36 +1,15 @@
 from typing import Optional
 
-from ml.resources.composite_scoring_patterns import (
-    MACRO_ROLE_PRESETS,
-    SUMMARY_THRESHOLDS,
-)
-from ml.scoring.common import resolve_weights
+from ml.resources.composite_scoring_patterns import SUMMARY_THRESHOLDS
 from ml.scoring.skill_scorer import score_candidate_skills
 from ml.scoring.experience_scorer import score_experience
 from ml.scoring.project_scorer import score_projects
 from ml.scoring.proof_of_work_scorer import score_proof_of_work
-
-
-_MACRO_WEIGHT_KEYS = ("skills", "experience", "projects", "proof_of_work")
-
-
-def resolve_macro_weights(
-    preset: str = "balanced",
-    custom_weights: Optional[dict[str, float]] = None,
-) -> dict[str, float]:
-    """Resolve and normalize macro weights across the 4 pillars."""
-    weights, _ = resolve_weights(
-        presets=MACRO_ROLE_PRESETS,
-        keys=_MACRO_WEIGHT_KEYS,
-        default_weights=MACRO_ROLE_PRESETS["balanced"],
-        preset=preset,
-        custom_weights=custom_weights,
-    )
-    return weights
+from ml.scoring.ranking import SECTION_PILLARS, resolve_macro_weights, reweight
 
 
 def generate_executive_summary(
-    match_score: float,
+    recommendation: str,
     pillar_scores: dict[str, float],
     pillar_details: dict[str, dict],
     unavailable_pillars: frozenset[str] = frozenset(),
@@ -134,16 +113,6 @@ def generate_executive_summary(
     if "projects" not in unavailable_pillars and pillar_scores["projects"] < SUMMARY_THRESHOLDS["low_project_cutoff"]:
         risks.append("Candidate projects show limited architectural complexity or lack quantified impact metrics.")
 
-    # Recommendation
-    if match_score >= 80.0:
-        recommendation = "Strong Advance: Candidate exceeds role expectations across core technical dimensions."
-    elif match_score >= 65.0:
-        recommendation = "Advance to Phone Screen: Solid foundation; verify identified skill/experience gaps during interview."
-    elif match_score >= 50.0:
-        recommendation = "Borderline: Consider only if candidate pool is constrained or if hiring for adjacent transferable skills."
-    else:
-        recommendation = "Do Not Advance: Low alignment with key job requirements."
-
     return {
         "top_strengths": strengths,
         "potential_risks": risks,
@@ -170,19 +139,8 @@ def score_candidate_match(
     active_preset = preset or jd_profile.get("role_preset", "balanced")
     active_macro_weights = macro_weights or jd_profile.get("macro_weights")
     norm_macro_weights = resolve_macro_weights(
-        preset=active_preset,
-        custom_weights=active_macro_weights,
+        active_preset, active_macro_weights, any(skill.strip() for skill in (*req_skills, *pref_skills))
     )
-    if not any(skill.strip() for skill in (*req_skills, *pref_skills)):
-        remaining = {key: value for key, value in norm_macro_weights.items() if key != "skills"}
-        total_remaining = sum(remaining.values())
-        if not total_remaining:
-            remaining = {key: MACRO_ROLE_PRESETS["balanced"][key] for key in remaining}
-            total_remaining = sum(remaining.values())
-        norm_macro_weights = {
-            "skills": 0.0,
-            **{key: value / total_remaining for key, value in remaining.items()},
-        }
 
     # 1. Skills
     skill_weights = pillar_weights.get("skills")
@@ -233,13 +191,6 @@ def score_candidate_match(
         "proof_of_work": float(pow_res.get("proof_of_work_score", 0.0)),
     }
 
-    # Weighted match score
-    match_score = round(sum(
-        round(weight * pillar_scores[pillar], 2)
-        for pillar, weight in norm_macro_weights.items()
-    ), 2)
-    match_score = max(0.0, min(100.0, match_score))
-
     pillar_details = {
         "skills": skill_res,
         "experience": exp_res,
@@ -255,22 +206,11 @@ def score_candidate_match(
     ):
         # Older stored résumés retained the section text without an extraction outcome.
         section_status = {"projects": "failed"}
-    section_pillars = {
-        "skills": ("skills",),
-        "experience": ("experience", "skills"),
-        "projects": ("projects", "proof_of_work", "skills"),
-    }
-    failed_sections = [
-        section for section, pillars in section_pillars.items()
-        if section_status.get(section) == "failed"
-        and any(norm_macro_weights[pillar] > 0 for pillar in pillars)
-    ]
-    unavailable_pillars = frozenset(
-        pillar for section, pillars in section_pillars.items()
-        if section_status.get(section) == "failed" for pillar in pillars
-    )
+    failed_scoring_sections = [section for section in SECTION_PILLARS if section_status.get(section) == "failed"]
+    ranking = reweight(pillar_scores, norm_macro_weights, failed_scoring_sections)
+    unavailable_pillars = frozenset(pillar for section in failed_scoring_sections for pillar in SECTION_PILLARS[section])
     executive_summary = generate_executive_summary(
-        match_score=match_score,
+        recommendation=ranking["recommendation"],
         pillar_scores=pillar_scores,
         pillar_details=pillar_details,
         unavailable_pillars=unavailable_pillars,
@@ -283,16 +223,15 @@ def score_candidate_match(
             executive_summary["potential_risks"].append(
                 "Recorded experience exceeds the job's stated maximum. Review the experience range."
             )
-    if failed_sections:
-        executive_summary["recommendation"] = "Review the available evidence. The evaluation is provisional."
 
     return {
-        "match_score": match_score,
+        "match_score": ranking["match_score"],
         "macro_weights": norm_macro_weights,
         "pillar_scores": pillar_scores,
         "pillar_details": pillar_details,
         "executive_summary": executive_summary,
-        "evaluation_status": "provisional" if failed_sections else "complete",
-        "failed_sections": failed_sections,
+        "evaluation_status": ranking["evaluation_status"],
+        "failed_sections": ranking["failed_sections"],
+        "failed_scoring_sections": failed_scoring_sections,
         **review_flags,
     }

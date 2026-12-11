@@ -4,12 +4,15 @@ import {
   Processor,
   WorkerHost,
 } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
-import { Job, Queue } from 'bullmq';
+import { Logger, UnprocessableEntityException } from '@nestjs/common';
+import { Job, Queue, UnrecoverableError } from 'bullmq';
 import { MlService } from 'src/ml/ml.service';
+import type { CandidateScoreResponse } from 'src/ml/ml.types';
+import { applicationResumeSchema } from 'src/ml/ml.types';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { StorageService } from 'src/storage/storage.service';
 import { ApplicationStatus } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 
 @Processor('resume-processing',{concurrency:5})
 export class ResumeProcessor extends WorkerHost {
@@ -34,13 +37,20 @@ export class ResumeProcessor extends WorkerHost {
   }
 
   async process(job: Job<any>): Promise<any> {
-    if (job.name === 'score-application') {
-      return this.processApplication(job);
+    try {
+      if (job.name === 'score-application') {
+        return await this.processApplication(job);
+      }
+      if (job.name === 'parse-resume') {
+        return await this.processResume(job);
+      }
+      throw new UnrecoverableError(`Unknown job name: ${job.name}`);
+    } catch (error) {
+      if (error instanceof UnprocessableEntityException) {
+        throw new UnrecoverableError(error.message);
+      }
+      throw error;
     }
-    if (job.name === 'parse-resume') {
-      return this.processResume(job);
-    }
-    throw new Error(`Unknown job name: ${job.name}`);
   }
 
   /**
@@ -56,35 +66,31 @@ export class ResumeProcessor extends WorkerHost {
 
     const buffer = await this.streamToBuffer(fileKey);
 
-    const parsed = await this.ml.parseResume(buffer, originalName);
-    if (!parsed || parsed.status === 'error') {
-      const errorMsg =
-        parsed?.message || 'ML service returned an invalid parse response';
-      throw new Error(`Parse failed for resume ${resumeId}: ${errorMsg}`);
-    }
-
-    const parsedData = (parsed?.candidate || parsed) as Record<string, any>;
+    const parsedData: Prisma.JsonObject = await this.ml.parseResume(buffer, originalName);
 
     // If candidate already has verified GitHub telemetry, attach to new resume
     const resumeRecord = await this.prisma.resume.findUnique({
       where: { id: resumeId },
-      select: { user: { select: { githubProfile: true } } },
+      select: { parseStatus: true, user: { select: { githubProfile: true } } },
     });
-    if(!resumeRecord){
-      this.logger.warn(`Skipping parse for deleted resume ${resumeId}`);
+    if (resumeRecord?.parseStatus !== 'PROCESSING') {
+      this.logger.warn(`Skipping parse for resume ${resumeId} outside PROCESSING`);
       return { skipped: true };
     }
     if (resumeRecord?.user?.githubProfile) {
       parsedData.github_telemetry = resumeRecord.user.githubProfile;
     }
 
-    await this.prisma.resume.update({
-      where: { id: resumeId },
+    const result = await this.prisma.resume.updateMany({
+      where: { id: resumeId, parseStatus: 'PROCESSING' },
       data: {
         parsedData,
         parseStatus: 'COMPLETED',
       },
     });
+    if (!result.count) {
+      return { skipped: true };
+    }
 
     this.logger.log(`Successfully parsed resume ${resumeId}`);
     return { success: true };
@@ -129,10 +135,10 @@ export class ResumeProcessor extends WorkerHost {
       return { skipped: true };
     }
 
-    const githubProfile = application.applicant?.githubProfile;
+    const githubProfile = application.applicant?.githubProfile ?? null;
     const jdProfile = this.ml.jobToJdProfile(jobRecord);
-    let parsedCandidate: any = null;
-    let evaluation: any = null;
+    let parsedCandidate: Prisma.JsonObject | null = null;
+    let evaluation: CandidateScoreResponse | null = null;
 
     // 1. If resume is already parsed, score-only (fast)
     if (resumeId) {
@@ -143,16 +149,17 @@ export class ResumeProcessor extends WorkerHost {
         resume?.parseStatus === 'COMPLETED' &&
         resume?.parsedData &&
         typeof resume.parsedData === 'object' &&
-        Object.keys(resume.parsedData as object).length > 0 &&
-        (resume.parsedData as any).status !== 'error'
+        !Array.isArray(resume.parsedData) &&
+        Object.keys(resume.parsedData).length > 0 &&
+        resume.parsedData.status !== 'error'
       ) {
-        parsedCandidate = { ...(resume.parsedData as object) };
-        if (githubProfile && !parsedCandidate.github_telemetry) {
-          parsedCandidate.github_telemetry = githubProfile;
-        }
+        parsedCandidate = { ...resume.parsedData, github_telemetry: githubProfile };
         try {
           evaluation = await this.ml.scoreCandidate(parsedCandidate, jdProfile);
-        } catch (err: any) {
+        } catch (err) {
+          if (!(err instanceof UnprocessableEntityException)) {
+            throw err;
+          }
           this.logger.warn(
             `Score-only call failed: ${err.message}. Retrying with full parse.`,
           );
@@ -161,24 +168,15 @@ export class ResumeProcessor extends WorkerHost {
     }
 
     // 2. If not yet evaluated, stream file & parse and score
-    if (!evaluation) {
+    if (!evaluation || !parsedCandidate) {
       const buffer = await this.streamToBuffer(fileKey);
 
-      const parseRes = await this.ml.parseResume(buffer, fileName);
-      if (!parseRes || parseRes.status === 'error') {
-        throw new Error(
-          `ML parse failed: ${parseRes?.message || 'Empty response'}`,
-        );
-      }
-
-      parsedCandidate = (parseRes?.candidate || parseRes) as Record<string, any>;
-      if (githubProfile) {
-        parsedCandidate.github_telemetry = githubProfile;
-      }
+      parsedCandidate = await this.ml.parseResume(buffer, fileName);
+      parsedCandidate.github_telemetry = githubProfile;
       evaluation = await this.ml.scoreCandidate(parsedCandidate, jdProfile);
 
       // Backfill resume parsed data if linked
-      if (resumeId && parsedCandidate) {
+      if (resumeId) {
         await this.prisma.resume
           .update({
             where: { id: resumeId },
@@ -194,24 +192,14 @@ export class ResumeProcessor extends WorkerHost {
     }
 
     // 3. Extract 4-pillar scores
-    const pillarScores = evaluation?.pillar_scores || {};
-    const skillsScore =
-      typeof pillarScores.skills === 'number' ? pillarScores.skills : 0;
-    const experienceScore =
-      typeof pillarScores.experience === 'number' ? pillarScores.experience : 0;
-    const projectScore =
-      typeof pillarScores.projects === 'number' ? pillarScores.projects : 0;
-    const proofOfWorkScore =
-      typeof pillarScores.proof_of_work === 'number'
-        ? pillarScores.proof_of_work
-        : 0;
-    const isKnockedOut = Boolean(evaluation?.is_knocked_out);
-    const knockedOutReasons = Array.isArray(evaluation?.knockout_reasons)
-      ? evaluation.knockout_reasons
-      : [];
+    const {
+      skills: skillsScore,
+      experience: experienceScore,
+      projects: projectScore,
+      proof_of_work: proofOfWorkScore,
+    } = evaluation.pillar_scores;
 
-    const existingParsed =
-      (application.parsedInfo as Record<string, any>) || {};
+    const parsedSnapshot = applicationResumeSchema.parse(parsedCandidate);
 
     // 4. Update application status to APPLIED with scores
     // used updatemany just because , if used update we will have to handle the retry using try catch and updatmany error handling is done by count
@@ -223,16 +211,12 @@ export class ResumeProcessor extends WorkerHost {
         experienceScore,
         projectScore,
         proofOfWorkScore,
-        isKnockedOut,
-        knockedOutReasons,
         parsedInfo: {
-          ...existingParsed,
-          ...(parsedCandidate || {}),
-          github_telemetry:
-            parsedCandidate?.github_telemetry ||
-            githubProfile ||
-            null,
-          evaluation: evaluation || null,
+          fileKey,
+          fileName,
+          ...parsedSnapshot,
+          github_telemetry: githubProfile,
+          evaluation,
         },
       },
     });
@@ -254,9 +238,9 @@ export class ResumeProcessor extends WorkerHost {
     if (!job) return;
 
     const maxAttempts = job.opts.attempts ?? 1;
-    if (job.attemptsMade >= maxAttempts) {
+    if (job.attemptsMade >= maxAttempts || error.name === 'UnrecoverableError') {
       this.logger.error(
-        `Maximum attempts (${maxAttempts}) reached for job ${job.id} (${job.name})`,
+        `Job ${job.id} (${job.name}) failed permanently after ${job.attemptsMade} attempt(s)`,
       );
 
       // Route failed job to DLQ
@@ -308,8 +292,8 @@ export class ResumeProcessor extends WorkerHost {
         }
       } else {
         await this.prisma.resume
-          .update({
-            where: { id: job.data.resumeId },
+          .updateMany({
+            where: { id: job.data.resumeId, parseStatus: 'PROCESSING' },
             data: {
               parseStatus: 'FAILED',
               parsedData: {

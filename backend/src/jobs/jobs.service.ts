@@ -7,11 +7,17 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { StorageService } from 'src/storage/storage.service';
-import { createJobInput } from './schema/create-job.schema';
-import { updateJobInput } from './schema/update-job.schema';
+import {
+  ALLOWED_STATUS_TRANSITIONS,
+  readRankingConfig,
+  type createJobInput,
+  type updateJobInput,
+} from '@hirelens/contracts';
 import 'multer';
 import { ApplicationStatus } from '@prisma/client';
-import { ALLOWED_STATUS_TRANSITIONS } from './schema/application-status.schema';
+import { MlService } from 'src/ml/ml.service';
+import { type RankingInput } from '../ml/ml.types';
+import { orderApplications, rankingInput } from './ranking';
 import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
 
@@ -22,10 +28,15 @@ export class JobsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly mlService: MlService,
     @InjectQueue('resume-processing') private readonly resumeQueue: Queue,
   ) {}
 
   async createJob(recruiterId: string, data: createJobInput) {
+    const minExperience = data.minExperience ?? 0;
+    if (data.maxExperience !== undefined && data.maxExperience < minExperience) {
+      throw new BadRequestException('Maximum experience cannot be less than minimum experience');
+    }
     const status =
       data.status ?? (data.isActive === false ? 'PAUSED' : 'ACTIVE');
     const isActive = status === 'ACTIVE';
@@ -38,11 +49,12 @@ export class JobsService {
         location: data.location ?? '',
         workMode: data.workMode ?? 'HYBRID',
         employmentType: data.employmentType ?? 'FULL_TIME',
-        minExperience: data.minExperience ?? 0,
+        minExperience,
         maxExperience: data.maxExperience,
         education: data.education,
         requiredSkills: data.requiredSkills ?? [],
         preferredSkills: data.preferredSkills ?? [],
+        rankingConfig: data.rankingConfig,
         minSalary: data.minSalary,
         maxSalary: data.maxSalary,
         status,
@@ -69,16 +81,195 @@ export class JobsService {
     });
   }
 
-  async getActiveJobs() {
-    return this.prisma.job.findMany({
+  private async getCompletedUserResumes(userId?: string) {
+    if (!userId) return [];
+    return this.prisma.resume.findMany({
       where: {
-        status: 'ACTIVE',
-        isActive: true,
+        userId,
+        parseStatus: 'COMPLETED',
       },
-      orderBy: {
-        createdAt: 'desc',
+      select: {
+        id: true,
+        title: true,
+        targetRole: true,
+        isPrimary: true,
+        parseStatus: true,
+        parsedData: true,
       },
+      orderBy: [{ isPrimary: 'desc' }, { createdAt: 'desc' }],
     });
+  }
+
+  private async evaluateJobRelevanceWithMl(
+    job: {
+      title: string;
+      requiredSkills?: string[];
+      preferredSkills?: string[];
+      minExperience?: number;
+      maxExperience?: number | null;
+      rankingConfig?: unknown;
+    },
+    completedResumes: Array<{
+      id: string;
+      title: string;
+      isPrimary: boolean;
+      parsedData: unknown;
+    }>,
+  ) {
+    const requiredSkills = Array.isArray(job.requiredSkills) ? job.requiredSkills : [];
+    const fallback = {
+      tier: 'UNRATED' as const,
+      label: null as 'Highly Relevant' | 'Relevant' | null,
+      matchedSkills: [] as string[],
+      missingSkills: requiredSkills,
+      matchedCount: 0,
+      totalRequired: requiredSkills.length,
+      meetsExperience: false,
+      bestResumeId: null as string | null,
+      perResume: [] as Array<{
+        resumeId: string;
+        resumeTitle: string;
+        isPrimary: boolean;
+        tier: 'HIGHLY_RELEVANT' | 'RELEVANT' | 'LOW';
+        label: 'Highly Relevant' | 'Relevant' | null;
+        matchedSkills: string[];
+        missingSkills: string[];
+        matchedCount: number;
+        totalRequired: number;
+        meetsExperience: boolean;
+        isBestFit: boolean;
+        _score: number;
+      }>,
+      _rankScore: -1,
+    };
+
+    if (!completedResumes.length) {
+      return fallback;
+    }
+
+    const jdProfile = this.mlService.jobToJdProfile(job);
+    const minExpMonths = Math.max(0, Number(job.minExperience ?? 0)) * 12;
+
+    const scoredResumes = await Promise.all(
+      completedResumes.map(async (resume) => {
+        try {
+          const evaluation = await this.mlService.scoreCandidate(
+            resume.parsedData,
+            jdProfile,
+          );
+          if (evaluation.evaluation_status === 'provisional') {
+            return null;
+          }
+          const score = evaluation.match_score;
+          const { matched_required: matchedSkills, missing_required: missingSkills } =
+            evaluation.pillar_details.skills.audit;
+          const candidateMonths = Number(
+            (resume.parsedData as Record<string, any>)?.total_experience_months ?? 0,
+          );
+          const meetsExperience = minExpMonths === 0 || candidateMonths >= minExpMonths;
+
+          let tier: 'HIGHLY_RELEVANT' | 'RELEVANT' | 'LOW' = 'LOW';
+          let label: 'Highly Relevant' | 'Relevant' | null = null;
+          if (meetsExperience && score >= 70) {
+            tier = 'HIGHLY_RELEVANT';
+            label = 'Highly Relevant';
+          } else if (score >= 45) {
+            tier = 'RELEVANT';
+            label = 'Relevant';
+          }
+
+          return {
+            resumeId: resume.id,
+            resumeTitle: resume.title || 'Resume',
+            isPrimary: Boolean(resume.isPrimary),
+            tier,
+            label,
+            matchedSkills,
+            missingSkills,
+            matchedCount: matchedSkills.length,
+            totalRequired: matchedSkills.length + missingSkills.length,
+            meetsExperience,
+            isBestFit: false,
+            _score: score,
+          };
+        } catch (err: any) {
+          this.logger.warn(
+            `ML relevance check skipped for resume ${resume.id}: ${err.message}`,
+          );
+          return null;
+        }
+      }),
+    );
+
+    const valid = scoredResumes.filter((item): item is NonNullable<typeof item> => item !== null);
+    if (valid.length === 0) {
+      return fallback;
+    }
+
+    valid.sort((a, b) => {
+      if (b._score !== a._score) return b._score - a._score;
+      if (b.isPrimary !== a.isPrimary) return b.isPrimary ? 1 : -1;
+      return 0;
+    });
+
+    const best = valid[0];
+    if (best.tier !== 'LOW') {
+      best.isBestFit = true;
+    }
+
+    return {
+      tier: best.tier,
+      label: best.label,
+      matchedSkills: best.matchedSkills,
+      missingSkills: best.missingSkills,
+      matchedCount: best.matchedCount,
+      totalRequired: best.totalRequired,
+      meetsExperience: best.meetsExperience,
+      bestResumeId: best.resumeId,
+      perResume: valid.map(({ _score, ...rest }) => rest),
+      _rankScore: best._score,
+    };
+  }
+
+  async getActiveJobs(userId?: string) {
+    const [jobs, completedResumes] = await Promise.all([
+      this.prisma.job.findMany({
+        where: {
+          status: 'ACTIVE',
+          isActive: true,
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+      }),
+      this.getCompletedUserResumes(userId),
+    ]);
+
+    const primaryResume = completedResumes.find((r) => r.isPrimary);
+    const primaryOnly = primaryResume ? [primaryResume] : [];
+
+    const enriched = await Promise.all(
+      jobs.map(async (job) => ({
+        ...job,
+        relevance: await this.evaluateJobRelevanceWithMl(job, primaryOnly),
+      })),
+    );
+
+    if (primaryOnly.length > 0) {
+      const tierWeight = { HIGHLY_RELEVANT: 3, RELEVANT: 2, LOW: 1, UNRATED: 0 };
+      enriched.sort((a, b) => {
+        const tierDiff = tierWeight[b.relevance.tier] - tierWeight[a.relevance.tier];
+        if (tierDiff !== 0) return tierDiff;
+        const scoreDiff = b.relevance._rankScore - a.relevance._rankScore;
+        if (scoreDiff !== 0) return scoreDiff;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+    }
+
+    return enriched.map(({ relevance: { _rankScore, ...publicRel }, ...job }) => ({
+      ...job,
+      relevance: publicRel,
+    }));
   }
 
   async getJob(
@@ -100,7 +291,15 @@ export class JobsService {
       if (job.status === 'DRAFT') {
         throw new NotFoundException('job not found');
       }
-      return job;
+      const completedResumes = await this.getCompletedUserResumes(user.userId);
+      const { _rankScore, ...publicRel } = await this.evaluateJobRelevanceWithMl(
+        job,
+        completedResumes,
+      );
+      return {
+        ...job,
+        relevance: publicRel,
+      };
     }
     if (user.role === 'RECRUITER') {
       if (job.recruiterId !== user.userId) {
@@ -284,8 +483,6 @@ export class JobsService {
         experienceScore: 0,
         projectScore: 0,
         proofOfWorkScore: 0,
-        isKnockedOut: false,
-        knockedOutReasons: [],
         parsedInfo: {
           fileKey: targetFileKey,
           fileName: resumeFileName,
@@ -368,9 +565,35 @@ export class JobsService {
     });
   }
 
-  /**
-   * Get all applications for a job (Recruiter view with notes)
-   */
+  async getJobRanking(jobId: string, recruiterId: string) {
+    const job = await this.prisma.job.findUnique({
+      where: { id: jobId },
+      select: { recruiterId: true, rankingConfig: true, requiredSkills: true, preferredSkills: true },
+    });
+    if (!job) throw new NotFoundException('Job not found');
+    if (job.recruiterId !== recruiterId) {
+      throw new ForbiddenException('Forbidden to access this resource');
+    }
+
+    const applications = await this.prisma.jobApplication.findMany({
+      where: { jobId },
+      select: { id: true, status: true, createdAt: true, parsedInfo: true },
+    });
+    const config = readRankingConfig(job.rankingConfig);
+    const inputs = applications.map(rankingInput);
+    const batch = await this.mlService.reweightCandidates(
+      config,
+      [...job.requiredSkills, ...job.preferredSkills].some((skill) => Boolean(skill.trim())),
+      inputs.filter((input): input is RankingInput => typeof input !== 'string'),
+    );
+    return {
+      rankingConfig: config,
+      effectiveWeights: batch.effective_weights,
+      candidates: orderApplications(applications, inputs, batch.items),
+    };
+  }
+
+  /** Get all applications for a job with recruiter notes. */
   async getJobApplications(jobId: string, recruiterId: string) {
     const job = await this.prisma.job.findUnique({ where: { id: jobId } });
     if (!job) {

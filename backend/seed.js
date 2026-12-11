@@ -189,8 +189,6 @@ async function seed() {
       email: 'aditi.rao@gmail.com',
       status: 'SHORTLISTED',
       scores: { skills: 96, experience: 94, project: 95, proofOfWork: 92 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior Software Engineer (Backend)',
         company: 'Razorpay',
@@ -242,8 +240,6 @@ async function seed() {
       email: 'karthik.sundaram@gmail.com',
       status: 'REVIEWING',
       scores: { skills: 92, experience: 91, project: 90, proofOfWork: 89 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'SDE-3 (Delivery Platform)',
         company: 'Swiggy',
@@ -293,8 +289,6 @@ async function seed() {
       email: 'arpit.gupta@juspay.in',
       status: 'SHORTLISTED',
       scores: { skills: 88, experience: 87, project: 89, proofOfWork: 86 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Module Lead (Payment Gateway)',
         company: 'Juspay',
@@ -339,8 +333,6 @@ async function seed() {
       email: 'tanmay.deshmukh@gmail.com',
       status: 'APPLIED',
       scores: { skills: 80, experience: 76, project: 82, proofOfWork: 78 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Software Engineer',
         company: 'PhonePe',
@@ -385,8 +377,6 @@ async function seed() {
       email: 'pooja.reddy@gmail.com',
       status: 'REVIEWING',
       scores: { skills: 86, experience: 88, project: 84, proofOfWork: 82 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Backend Engineer (Platform)',
         company: 'Postman',
@@ -433,11 +423,6 @@ async function seed() {
       email: 'rishabh.jain@tcs.com',
       status: 'REJECTED',
       scores: { skills: 52, experience: 48, project: 50, proofOfWork: 45 },
-      isKnockedOut: true,
-      knockedOutReasons: [
-        'Insufficient years of experience with distributed systems (2.0 yrs vs 4.0 yrs required)',
-        'Missing core prerequisites: Go programming and production Kubernetes orchestration'
-      ],
       parsed: {
         role: 'Systems Engineer',
         company: 'Tata Consultancy Services',
@@ -465,7 +450,7 @@ async function seed() {
         ],
         education: 'B.Tech in IT, VIT Vellore (2023)',
         aiSummary: {
-          whatHappened: 'Application automatically flagged by knockout criteria due to experience and stack gap.',
+          whatHappened: 'Application flagged during evaluation due to experience and stack gap.',
           why: 'Candidate has 2 years of enterprise maintenance experience primarily in Java rather than Go and distributed systems.',
           whatItMeans: 'Does not meet Senior-level threshold for distributed systems.',
           suggestedQuestions: []
@@ -481,8 +466,6 @@ async function seed() {
       email: 'rohan.verma@zomato.com',
       status: 'SHORTLISTED',
       scores: { skills: 97, experience: 96, project: 95, proofOfWork: 94 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Lead Software Engineer (Web)',
         company: 'Zomato',
@@ -533,8 +516,6 @@ async function seed() {
       email: 'ananya.joshi@urbancompany.com',
       status: 'REVIEWING',
       scores: { skills: 93, experience: 92, project: 91, proofOfWork: 90 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior Full-Stack Engineer',
         company: 'Urban Company',
@@ -579,8 +560,6 @@ async function seed() {
       email: 'meera.nair@freshworks.com',
       status: 'SHORTLISTED',
       scores: { skills: 90, experience: 89, project: 88, proofOfWork: 87 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior Product Engineer',
         company: 'Freshworks',
@@ -625,8 +604,6 @@ async function seed() {
       email: 'vikram.malhotra@blinkit.com',
       status: 'APPLIED',
       scores: { skills: 86, experience: 86, project: 87, proofOfWork: 84 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior Software Engineer',
         company: 'Blinkit',
@@ -671,8 +648,6 @@ async function seed() {
       email: 'divya.patel@paytm.com',
       status: 'APPLIED',
       scores: { skills: 78, experience: 75, project: 79, proofOfWork: 72 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Software Engineer (Web)',
         company: 'Paytm',
@@ -714,11 +689,6 @@ async function seed() {
       email: 'sachin.kulkarni@wipro.com',
       status: 'REJECTED',
       scores: { skills: 46, experience: 45, project: 48, proofOfWork: 42 },
-      isKnockedOut: true,
-      knockedOutReasons: [
-        'Does not meet minimum 5 years experience requirement for Staff role (2.2 yrs vs 5 yrs required)',
-        'Missing core modern tech stack: Enterprise TypeScript, Next.js, and high-concurrency Node.js architecture'
-      ],
       parsed: {
         role: 'Project Engineer',
         company: 'Wipro Technologies',
@@ -746,7 +716,7 @@ async function seed() {
         ],
         education: 'B.E. in Computer Engineering, Pune University (2023)',
         aiSummary: {
-          whatHappened: 'Knocked out due to insufficient years of experience and lack of advanced React/TypeScript stack exposure.',
+          whatHappened: 'Rejected due to insufficient years of experience and lack of advanced React/TypeScript stack exposure.',
           why: 'Candidate has 2.2 years of junior maintenance experience compared to the 5-9 year requirement for a Staff role.',
           whatItMeans: 'Unsuitable for Staff level requisition.',
           suggestedQuestions: []
@@ -762,8 +732,6 @@ async function seed() {
       email: 'siddharth.sen@iisc.ac.in',
       status: 'SHORTLISTED',
       scores: { skills: 98, experience: 97, project: 98, proofOfWork: 96 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior Applied Scientist',
         company: 'Microsoft Research India',
@@ -815,8 +783,6 @@ async function seed() {
       email: 'sneha.mukherjee@flipkart.com',
       status: 'REVIEWING',
       scores: { skills: 94, experience: 92, project: 93, proofOfWork: 91 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Lead Data Scientist (NLP / GenAI)',
         company: 'Flipkart',
@@ -862,8 +828,6 @@ async function seed() {
       email: 'abhinav.sharma@ola.in',
       status: 'SHORTLISTED',
       scores: { skills: 89, experience: 86, project: 88, proofOfWork: 85 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior AI Engineer',
         company: 'Krutrim / Ola Electric',
@@ -908,8 +872,6 @@ async function seed() {
       email: 'kavita.chawla@inmobi.com',
       status: 'REVIEWING',
       scores: { skills: 91, experience: 90, project: 89, proofOfWork: 88 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior ML Engineer',
         company: 'InMobi',
@@ -954,8 +916,6 @@ async function seed() {
       email: 'deepak.iyer@fractal.ai',
       status: 'APPLIED',
       scores: { skills: 76, experience: 74, project: 78, proofOfWork: 72 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'AI Consultant',
         company: 'Fractal Analytics',
@@ -999,11 +959,6 @@ async function seed() {
       email: 'akash.verma@gmail.com',
       status: 'REJECTED',
       scores: { skills: 44, experience: 40, project: 46, proofOfWork: 42 },
-      isKnockedOut: true,
-      knockedOutReasons: [
-        'Does not meet minimum 4 years experience requirement (1.5 yrs vs 4 yrs min)',
-        'Missing hands-on PyTorch, custom model fine-tuning, and high-throughput production serving experience'
-      ],
       parsed: {
         role: 'Freelance AI Developer',
         company: 'Self-employed / Upwork',
@@ -1031,7 +986,7 @@ async function seed() {
         ],
         education: 'B.Tech in Computer Science, Amity University (2024)',
         aiSummary: {
-          whatHappened: 'Knocked out due to junior experience level and absence of fundamental PyTorch and model training capabilities.',
+          whatHappened: 'Rejected due to junior experience level and absence of fundamental PyTorch and model training capabilities.',
           why: 'Candidate has 1.5 years of freelance scripting experience using prompt APIs without core ML depth.',
           whatItMeans: 'Unsuitable for Lead level machine learning role.',
           suggestedQuestions: []
@@ -1047,8 +1002,6 @@ async function seed() {
       email: 'nikhil.kulkarni@cred.club',
       status: 'SHORTLISTED',
       scores: { skills: 97, experience: 96, project: 95, proofOfWork: 93 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Staff Infrastructure Engineer',
         company: 'CRED',
@@ -1099,8 +1052,6 @@ async function seed() {
       email: 'pranav.hegde@browserstack.com',
       status: 'REVIEWING',
       scores: { skills: 92, experience: 91, project: 90, proofOfWork: 89 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Lead Site Reliability Engineer',
         company: 'BrowserStack',
@@ -1145,8 +1096,6 @@ async function seed() {
       email: 'harish.balakrishnan@zoho.com',
       status: 'SHORTLISTED',
       scores: { skills: 89, experience: 88, project: 87, proofOfWork: 86 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Principal Infrastructure Architect',
         company: 'Zoho Corporation',
@@ -1191,8 +1140,6 @@ async function seed() {
       email: 'shalini.soni@barclays.com',
       status: 'APPLIED',
       scores: { skills: 85, experience: 84, project: 83, proofOfWork: 80 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior DevOps Engineer',
         company: 'Barclays Global Service Centre',
@@ -1237,11 +1184,6 @@ async function seed() {
       email: 'gaurav.mehta@capgemini.com',
       status: 'REJECTED',
       scores: { skills: 50, experience: 48, project: 52, proofOfWork: 46 },
-      isKnockedOut: true,
-      knockedOutReasons: [
-        'Does not meet Staff-level experience requirement (3.0 yrs vs 6.0 yrs required)',
-        'Lacks production multi-region Kubernetes cluster architecture and Terraform module development experience'
-      ],
       parsed: {
         role: 'Cloud Consultant',
         company: 'Capgemini',
@@ -1269,7 +1211,7 @@ async function seed() {
         ],
         education: 'B.E. in Computer Engineering, Mumbai University (2022)',
         aiSummary: {
-          whatHappened: 'Knocked out due to junior experience level and absence of multi-cluster Kubernetes platform skills.',
+          whatHappened: 'Rejected due to junior experience level and absence of multi-cluster Kubernetes platform skills.',
           why: 'Candidate has 3 years of basic AWS support experience compared to the 6+ years required for a Staff role.',
           whatItMeans: 'Unsuitable for Staff level requisition.',
           suggestedQuestions: []
@@ -1285,8 +1227,6 @@ async function seed() {
       email: 'priyanka.rao@swiggy.in',
       status: 'SHORTLISTED',
       scores: { skills: 96, experience: 94, project: 95, proofOfWork: 93 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior Frontend Engineer',
         company: 'Swiggy',
@@ -1337,8 +1277,6 @@ async function seed() {
       email: 'manoj.krishna@uber.com',
       status: 'REVIEWING',
       scores: { skills: 91, experience: 89, project: 90, proofOfWork: 88 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Software Engineer 2 (Web)',
         company: 'Uber Tech',
@@ -1383,8 +1321,6 @@ async function seed() {
       email: 'shruti.deshpande@groww.in',
       status: 'SHORTLISTED',
       scores: { skills: 88, experience: 86, project: 87, proofOfWork: 84 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior Frontend Developer',
         company: 'Groww',
@@ -1429,8 +1365,6 @@ async function seed() {
       email: 'sanya.mirza@makemytrip.com',
       status: 'APPLIED',
       scores: { skills: 82, experience: 80, project: 81, proofOfWork: 79 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'UI Engineer',
         company: 'MakeMyTrip',
@@ -1474,11 +1408,6 @@ async function seed() {
       email: 'tarun.bhatia@wipro.com',
       status: 'REJECTED',
       scores: { skills: 48, experience: 46, project: 49, proofOfWork: 44 },
-      isKnockedOut: true,
-      knockedOutReasons: [
-        'Does not meet minimum 3 years experience requirement (2.0 yrs vs 3 yrs min)',
-        'Lacks production TypeScript, bundle optimization, and Core Web Vitals profiling proficiency'
-      ],
       parsed: {
         role: 'Project Engineer',
         company: 'Wipro',
@@ -1506,7 +1435,7 @@ async function seed() {
         ],
         education: 'B.Tech in IT, JNTU Hyderabad (2023)',
         aiSummary: {
-          whatHappened: 'Knocked out due to insufficient years of experience and absence of modern TypeScript/performance profiling skillset.',
+          whatHappened: 'Rejected due to insufficient years of experience and absence of modern TypeScript/performance profiling skillset.',
           why: 'Candidate has 2 years of basic web maintenance experience without modern reactive architecture depth.',
           whatItMeans: 'Unsuitable for Senior Frontend requisition.',
           suggestedQuestions: []
@@ -1522,8 +1451,6 @@ async function seed() {
       email: 'varun.chhabra@zerodha.com',
       status: 'SHORTLISTED',
       scores: { skills: 98, experience: 96, project: 97, proofOfWork: 95 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior Data Infrastructure Engineer',
         company: 'Zerodha',
@@ -1574,8 +1501,6 @@ async function seed() {
       email: 'ritu.ganguly@phonepe.com',
       status: 'REVIEWING',
       scores: { skills: 93, experience: 91, project: 92, proofOfWork: 90 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Lead Data Engineer',
         company: 'PhonePe',
@@ -1620,8 +1545,6 @@ async function seed() {
       email: 'bhavna.subramanian@dream11.com',
       status: 'SHORTLISTED',
       scores: { skills: 90, experience: 88, project: 89, proofOfWork: 87 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Senior Big Data Engineer',
         company: 'Dream11',
@@ -1666,8 +1589,6 @@ async function seed() {
       email: 'aakash.singhal@delhivery.com',
       status: 'APPLIED',
       scores: { skills: 84, experience: 82, project: 85, proofOfWork: 81 },
-      isKnockedOut: false,
-      knockedOutReasons: [],
       parsed: {
         role: 'Data Platform Engineer',
         company: 'Delhivery',
@@ -1711,11 +1632,6 @@ async function seed() {
       email: 'hemant.pandey@cognizant.com',
       status: 'REJECTED',
       scores: { skills: 47, experience: 45, project: 48, proofOfWork: 43 },
-      isKnockedOut: true,
-      knockedOutReasons: [
-        'Does not meet minimum 4 years requirement (2.5 yrs vs 4 yrs min)',
-        'No hands-on experience with production Apache Kafka clusters, ClickHouse, or distributed stream processing'
-      ],
       parsed: {
         role: 'Programmer Analyst',
         company: 'Cognizant',
@@ -1743,7 +1659,7 @@ async function seed() {
         ],
         education: 'B.Tech in Computer Science, SRM University (2023)',
         aiSummary: {
-          whatHappened: 'Knocked out due to junior experience and absence of distributed stream processing capabilities.',
+          whatHappened: 'Rejected due to junior experience and absence of distributed stream processing capabilities.',
           why: 'Candidate has traditional SQL script maintenance experience rather than distributed stream architecture.',
           whatItMeans: 'Unsuitable for streaming data platform engineer role.',
           suggestedQuestions: []
@@ -1777,8 +1693,6 @@ async function seed() {
         experienceScore: def.scores.experience,
         projectScore: def.scores.project,
         proofOfWorkScore: def.scores.proofOfWork,
-        isKnockedOut: def.isKnockedOut,
-        knockedOutReasons: def.knockedOutReasons,
         parsedInfo: {
           ...def.parsed,
           name: def.name,

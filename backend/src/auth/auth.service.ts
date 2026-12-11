@@ -1,8 +1,7 @@
 import { BadGatewayException, BadRequestException, ConflictException, Injectable, UnauthorizedException, } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { registerInput } from 'src/auth/schemas/register.schema';
+import type { loginInput, registerInput } from '@hirelens/contracts';
 import * as bcrypt from 'bcrypt';
-import { loginInput } from './schemas/login.schema';
 import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
 import 'dotenv/config';
@@ -294,8 +293,11 @@ export class AuthService {
       }
       const repos = (await reposRes.json()) as any[];
       // 6. Filter only non-forked repositories and extract their lowercase names
-      const nonForkRepos = Array.isArray(repos) ? repos.filter((r) => !r.fork) : [];
-      const repoNames = nonForkRepos.map((r) => r.name.toLowerCase());
+      const publicRepos = Array.isArray(repos)
+        ? repos.filter((repo) => repo.private === false && typeof repo.name === 'string')
+        : [];
+      const repoNames = publicRepos.filter((repo) => repo.fork === false).map((repo) => repo.name.toLowerCase());
+      const forkedRepoNames = publicRepos.filter((repo) => repo.fork === true).map((repo) => repo.name.toLowerCase());
 
       const telemetry = {
         verified: true,
@@ -303,6 +305,8 @@ export class AuthService {
         avatarUrl: userData.avatar_url,
         htmlUrl: userData.html_url,
         repoNames,
+        publicRepoNames: repoNames,
+        forkedRepoNames,
         lastSyncedAt: new Date().toISOString(),
       };
       // 7. Persist telemetry to User table (Ephemeral token is discarded and NEVER saved)
@@ -379,11 +383,16 @@ export class AuthService {
         throw new BadGatewayException(`Failed to fetch updated repositories from GitHub (HTTP ${reposRes.status})`);
       }
       const repos = (await reposRes.json()) as any[];
-      const nonForkRepos = Array.isArray(repos) ? repos.filter((r) => !r.fork) : [];
-      const repoNames = nonForkRepos.map((r) => r.name.toLowerCase());
+      const publicRepos = Array.isArray(repos)
+        ? repos.filter((repo) => repo.private === false && typeof repo.name === 'string')
+        : [];
+      const repoNames = publicRepos.filter((repo) => repo.fork === false).map((repo) => repo.name.toLowerCase());
+      const forkedRepoNames = publicRepos.filter((repo) => repo.fork === true).map((repo) => repo.name.toLowerCase());
       const updatedTelemetry = {
         ...currentProfile,
         repoNames,
+        publicRepoNames: repoNames,
+        forkedRepoNames,
         lastSyncedAt: new Date().toISOString(),
       };
       await this.prisma.user.update({

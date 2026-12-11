@@ -1,8 +1,14 @@
 import { Body, Controller, Post, Req, Get, UseGuards, HttpCode, HttpStatus, Redirect,Query,Delete,} from '@nestjs/common';
 import { AuthService } from './auth.service';
+import {
+  loginInput,
+  loginSchema,
+  RefreshTokenInput,
+  refreshTokenSchema,
+  registerInput,
+  registerSchema,
+} from '@hirelens/contracts';
 import { ZodValidationPipe } from 'src/common/pipes/zod-validator.pipe';
-import { registerInput, registerSchema } from './schemas/register.schema';
-import { loginInput, loginSchema } from './schemas/login.schema';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { AuthenticatedRequest } from './interfaces/authenticated-request.interface';
 
@@ -23,8 +29,10 @@ export class AuthController {
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(@Body('refreshToken') refreshToken: string) {
-    return this.authService.refreshTokens(refreshToken);
+  async refresh(
+    @Body(new ZodValidationPipe(refreshTokenSchema)) body: RefreshTokenInput,
+  ) {
+    return this.authService.refreshTokens(body.refreshToken);
   }
 
   @UseGuards(JwtAuthGuard)
