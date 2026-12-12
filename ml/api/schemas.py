@@ -125,6 +125,11 @@ class CandidateProject(ContractModel):
     title: str | None = None
     description: str | None = None
     tech_stack: list[str] | None = None
+    date_or_duration: str | None = None
+    link: str | None = None
+    github_link: str | None = None
+    url: str | None = None
+    repo: str | None = None
     links: list[str | CandidateProjectLink] | None = None
 
 

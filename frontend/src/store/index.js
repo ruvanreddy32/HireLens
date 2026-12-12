@@ -1,17 +1,14 @@
 import { useCallback } from 'react'
 import { configureStore } from '@reduxjs/toolkit'
+import { MAX_RESUMES } from '@hirelens/contracts'
 import { useDispatch, useSelector } from 'react-redux'
-import authReducer, { loginUser, logout, initializeAuth, clearAuthError } from './slices/authSlice'
+import authReducer, { loginUser, registerUser, logoutUser, initializeAuth, clearAuthError } from './slices/authSlice'
 import uiReducer, { setSidebarOpen, toggleSidebar, setPageTitle } from './slices/uiSlice'
 import recruiterReducer, {
   setSelectedJobId,
   setSearchTerm,
-  setFilterKnockouts,
   setFilterScoreTier,
   setFilterStatus,
-  setActivePreset,
-  setCustomWeights,
-  toggleBookmark as toggleBookmarkAction,
   addCandidateNote as addCandidateNoteAction,
   toggleCandidateSelection as toggleCandidateSelectionAction,
   selectAllCandidates as selectAllCandidatesAction,
@@ -22,23 +19,35 @@ import recruiterReducer, {
   updateJobBackend,
   deleteJobBackend,
   changeApplicationStatusBackend,
-  selectEffectiveWeights,
+  refreshJobRanking,
+  withJobRanking,
   selectRankedCandidates,
 } from './slices/recruiterSlice'
-import { computeCompositeScore, getMatchTier } from '../utils/scoring'
+import { canTransitionUIStatus } from '../utils/applicationStatus'
 import { api } from '../services/api'
 
 import jobSeekerReducer, {
   addResume as addResumeAction,
-  deleteResume as deleteResumeAction,
-  setPrimaryResume as setPrimaryResumeAction,
+  deleteResumeAsync,
+  setPrimaryResumeAsync,
+  setJobSeekerError as setJobSeekerErrorAction,
   clearJobSeekerError as clearJobSeekerErrorAction,
   clearJobSeekerSuccess as clearJobSeekerSuccessAction,
   withdrawApplicationAsync,
   fetchJobSeekerData,
   applyToJobAsync,
-  MAX_RESUMES,
 } from './slices/jobSeekerSlice'
+
+async function unwrapThunk(actionPromise) {
+  try {
+    return await actionPromise.unwrap()
+  } catch (err) {
+    if (err instanceof Error) throw err
+    throw new Error(typeof err === 'string' ? err : err?.message || 'Request failed', {
+      cause: err,
+    })
+  }
+}
 
 export const store = configureStore({
   reducer: {
@@ -60,7 +69,8 @@ export function useAuthStore() {
   const { user, role, isAuthenticated, loading, error } = useSelector((state) => state.auth)
 
   const login = useCallback((credentials) => dispatch(loginUser(credentials)), [dispatch])
-  const logoutUser = useCallback(() => dispatch(logout()), [dispatch])
+  const register = useCallback((data) => dispatch(registerUser(data)), [dispatch])
+  const logoutFn = useCallback(() => dispatch(logoutUser()), [dispatch])
   const initializeAuthFn = useCallback(() => dispatch(initializeAuth()), [dispatch])
   const clearError = useCallback(() => dispatch(clearAuthError()), [dispatch])
 
@@ -71,7 +81,8 @@ export function useAuthStore() {
     loading,
     error,
     login,
-    logout: logoutUser,
+    register,
+    logout: logoutFn,
     initializeAuth: initializeAuthFn,
     clearError,
   }
@@ -103,34 +114,27 @@ export function useUIStore() {
 export function useRecruiterStore() {
   const dispatch = useDispatch()
   const recruiter = useSelector((state) => state.recruiter)
-  const effectiveWeights = useSelector(selectEffectiveWeights)
+  const currentUserName = useSelector((state) => state.auth.user?.name)
 
   const fetchData = useCallback((force = false) => dispatch(fetchRecruiterData(force)), [dispatch])
   const setSelectedJobIdFn = useCallback((id) => dispatch(setSelectedJobId(id)), [dispatch])
   const setSearchTermFn = useCallback((term) => dispatch(setSearchTerm(term)), [dispatch])
-  const setFilterKnockoutsFn = useCallback((val) => dispatch(setFilterKnockouts(val)), [dispatch])
   const setFilterScoreTierFn = useCallback((val) => dispatch(setFilterScoreTier(val)), [dispatch])
   const setFilterStatusFn = useCallback((val) => dispatch(setFilterStatus(val)), [dispatch])
-  const setActivePresetFn = useCallback((presetKey) => dispatch(setActivePreset(presetKey)), [dispatch])
-  const setCustomWeightsFn = useCallback((weights) => dispatch(setCustomWeights(weights)), [dispatch])
-  const getEffectiveWeights = useCallback(() => effectiveWeights, [effectiveWeights])
-
-  const getCandidateCompositeScore = useCallback(
-    (candidate) => computeCompositeScore(candidate?.pillarScores, effectiveWeights),
-    [effectiveWeights]
+  const getEffectiveWeights = useCallback(
+    (jobId) => recruiter.rankings[jobId]?.effectiveWeights ?? {},
+    [recruiter.rankings],
   )
+  const getCandidateRanking = useCallback((candidate) => {
+    if (!candidate) return null
+    const row = recruiter.rankings[candidate.jobId]?.candidates.find((item) => item.applicationId === candidate.id)
+    return withJobRanking(candidate, row)
+  }, [recruiter.rankings])
+  const refreshRanking = useCallback((jobId) => dispatch(refreshJobRanking(jobId)), [dispatch])
 
-  const getCandidateTier = useCallback(
-    (candidate) => {
-      const score = computeCompositeScore(candidate?.pillarScores, effectiveWeights)
-      return getMatchTier(score)
-    },
-    [effectiveWeights]
-  )
-
-  const createJob = useCallback((jobData) => dispatch(createJobBackend(jobData)), [dispatch])
+  const createJob = useCallback((jobData) => unwrapThunk(dispatch(createJobBackend(jobData))), [dispatch])
   const updateJob = useCallback(
-    (jobId, updates) => dispatch(updateJobBackend({ jobId, updates })),
+    (jobId, updates) => unwrapThunk(dispatch(updateJobBackend({ jobId, updates }))),
     [dispatch]
   )
   const toggleJobStatus = useCallback(
@@ -138,22 +142,25 @@ export function useRecruiterStore() {
       const current = recruiter.jobs.find((j) => j.id === jobId)
       if (current) {
         const nextStatus = current.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'
-        dispatch(
-          updateJobBackend({
-            jobId,
-            updates: { status: nextStatus, isActive: nextStatus === 'ACTIVE' },
-          })
+        return unwrapThunk(
+          dispatch(
+            updateJobBackend({
+              jobId,
+              updates: { status: nextStatus, isActive: nextStatus === 'ACTIVE' },
+            })
+          )
         )
       }
+      return Promise.resolve()
     },
     [dispatch, recruiter.jobs]
   )
-  const deleteJob = useCallback((jobId) => dispatch(deleteJobBackend(jobId)), [dispatch])
+  const deleteJob = useCallback((jobId) => unwrapThunk(dispatch(deleteJobBackend(jobId))), [dispatch])
 
   const updateCandidateStatus = useCallback(
     (candidateId, newStatus) => {
       const candidate = recruiter.candidates.find((c) => c.id === candidateId)
-      if (candidate) {
+      if (candidate && canTransitionUIStatus(candidate.status, newStatus)) {
         dispatch(
           changeApplicationStatusBackend({
             jobId: candidate.jobId,
@@ -165,26 +172,16 @@ export function useRecruiterStore() {
     },
     [dispatch, recruiter.candidates]
   )
-
-  const toggleBookmark = useCallback(
-    (candidateId) => {
-      dispatch(toggleBookmarkAction(candidateId))
-      const candidate = recruiter.candidates.find((c) => c.id === candidateId)
-      if (candidate?.jobId) {
-        api.toggleCandidateBookmark(candidate.jobId, candidateId).catch(() => null)
-      }
-    },
-    [dispatch, recruiter.candidates]
-  )
   const addCandidateNote = useCallback(
     (candidateId, noteText, author) => {
-      dispatch(addCandidateNoteAction({ candidateId, noteText, author }))
+      const resolvedAuthor = author || currentUserName || 'Recruiter'
+      dispatch(addCandidateNoteAction({ candidateId, noteText, author: resolvedAuthor }))
       const candidate = recruiter.candidates.find((c) => c.id === candidateId)
       if (candidate?.jobId) {
         api.addCandidateNote(candidate.jobId, candidateId, noteText).catch(() => null)
       }
     },
-    [dispatch, recruiter.candidates]
+    [dispatch, recruiter.candidates, currentUserName]
   )
   const toggleCandidateSelection = useCallback(
     (candidateId) => dispatch(toggleCandidateSelectionAction(candidateId)),
@@ -198,7 +195,7 @@ export function useRecruiterStore() {
     (candidateIds, newStatus) => {
       candidateIds.forEach((id) => {
         const candidate = recruiter.candidates.find((c) => c.id === id)
-        if (candidate) {
+        if (candidate && canTransitionUIStatus(candidate.status, newStatus)) {
           dispatch(
             changeApplicationStatusBackend({
               jobId: candidate.jobId,
@@ -226,10 +223,9 @@ export function useRecruiterStore() {
     jobs: recruiter.jobs,
     candidates: recruiter.candidates,
     selectedJobId: recruiter.selectedJobId,
-    activePresetKey: recruiter.activePresetKey,
-    customWeights: recruiter.customWeights,
+    rankings: recruiter.rankings,
+    rankingErrors: recruiter.rankingErrors,
     searchTerm: recruiter.searchTerm,
-    filterKnockouts: recruiter.filterKnockouts,
     filterScoreTier: recruiter.filterScoreTier,
     filterStatus: recruiter.filterStatus,
     comparedCandidateIds: recruiter.comparedCandidateIds,
@@ -239,20 +235,16 @@ export function useRecruiterStore() {
     fetchRecruiterData: fetchData,
     setSelectedJobId: setSelectedJobIdFn,
     setSearchTerm: setSearchTermFn,
-    setFilterKnockouts: setFilterKnockoutsFn,
     setFilterScoreTier: setFilterScoreTierFn,
     setFilterStatus: setFilterStatusFn,
-    setActivePreset: setActivePresetFn,
-    setCustomWeights: setCustomWeightsFn,
+    refreshRanking,
     getEffectiveWeights,
-    getCandidateCompositeScore,
-    getCandidateTier,
+    getCandidateRanking,
     createJob,
     updateJob,
     toggleJobStatus,
     deleteJob,
     updateCandidateStatus,
-    toggleBookmark,
     addCandidateNote,
     toggleCandidateSelection,
     selectAllCandidates,
@@ -264,7 +256,7 @@ export function useRecruiterStore() {
 }
 
 /**
- * useJobSeekerStore Hook — Manages max 5 resumes, immutable applications, and live job data
+ * useJobSeekerStore Hook — Manages resumes, immutable applications, and live job data
  */
 export function useJobSeekerStore() {
   const dispatch = useDispatch()
@@ -279,22 +271,23 @@ export function useJobSeekerStore() {
     [dispatch]
   )
   const deleteResume = useCallback(
-    (resumeId) => dispatch(deleteResumeAction(resumeId)),
+    (resumeId) => unwrapThunk(dispatch(deleteResumeAsync(resumeId))),
     [dispatch]
   )
   const setPrimaryResume = useCallback(
-    (resumeId) => dispatch(setPrimaryResumeAction(resumeId)),
+    (resumeId) => unwrapThunk(dispatch(setPrimaryResumeAsync(resumeId))),
     [dispatch]
   )
+  const setError = useCallback((msg) => dispatch(setJobSeekerErrorAction(msg)), [dispatch])
   const clearError = useCallback(() => dispatch(clearJobSeekerErrorAction()), [dispatch])
   const clearSuccess = useCallback(() => dispatch(clearJobSeekerSuccessAction()), [dispatch])
   const applyToJob = useCallback(
-    ({ jobId, resumeId, file }) => dispatch(applyToJobAsync({ jobId, resumeId, file })),
+    ({ jobId, resumeId, file }) => unwrapThunk(dispatch(applyToJobAsync({ jobId, resumeId, file }))),
     [dispatch]
   )
   const withdrawApplication = useCallback(
     ({ applicationId, reason }) =>
-      dispatch(withdrawApplicationAsync({ applicationId, reason })),
+      unwrapThunk(dispatch(withdrawApplicationAsync({ applicationId, reason }))),
     [dispatch]
   )
   const hasAppliedToJob = useCallback(
@@ -320,6 +313,7 @@ export function useJobSeekerStore() {
     addResume,
     deleteResume,
     setPrimaryResume,
+    setError,
     clearError,
     clearSuccess,
     applyToJob,

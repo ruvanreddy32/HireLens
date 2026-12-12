@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@hirelens/contracts": "*",
     "@reduxjs/toolkit": "^2.13.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

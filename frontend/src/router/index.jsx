@@ -1,7 +1,9 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
 import AppShell from '../components/layout/AppShell'
 import RoleGuard from './RoleGuard'
-import Login from '../pages/auth/Login'
+import RecruiterAuth from '../pages/auth/RecruiterAuth'
+import JobSeekerAuth from '../pages/auth/JobSeekerAuth'
+import LandingPage from '../pages/LandingPage'
 
 // Implemented pages
 import Dashboard from '../pages/jobseeker/Dashboard'
@@ -18,11 +20,30 @@ import RecruiterAnalytics from '../pages/recruiter/RecruiterAnalytics'
 import ProfilePage from '../pages/profile/ProfilePage'
 
 export const router = createBrowserRouter([
-  // Auth
-  { path: '/auth/login', element: <Login /> },
+  // Separate Auth routes
+  { path: '/auth/recruiter', element: <RecruiterAuth /> },
+  { path: '/auth/jobseeker', element: <JobSeekerAuth /> },
 
-  // Root redirect
-  { path: '/', element: <Navigate to="/auth/login" replace /> },
+  // Landing Page
+  { path: '/', element: <LandingPage /> },
+
+  // Friendly redirects and aliases
+  { path: '/auth/login', element: <Navigate to="/auth/jobseeker" replace /> },
+  { path: '/auth/signup', element: <Navigate to="/auth/jobseeker?mode=signup" replace /> },
+  { path: '/auth', element: <Navigate to="/auth/jobseeker" replace /> },
+
+  // Shared authenticated routes (both Job Seeker and Recruiter)
+  {
+    element: <RoleGuard />,
+    children: [
+      {
+        element: <AppShell />,
+        children: [
+          { path: '/profile', element: <ProfilePage /> },
+        ],
+      },
+    ],
+  },
 
   // Job Seeker routes
   {
@@ -38,7 +59,6 @@ export const router = createBrowserRouter([
           { path: '/jobs/:id',               element: <JobDetails /> },
           { path: '/matches',                element: <Navigate to="/jobs" replace /> },
           { path: '/applications',           element: <ApplicationsPage /> },
-          { path: '/profile',                element: <ProfilePage /> },
         ],
       },
     ],
@@ -57,12 +77,11 @@ export const router = createBrowserRouter([
           { path: '/recruiter/jobs/:id/candidates',   element: <CandidateRanking /> },
           { path: '/recruiter/candidates/:id',        element: <CandidateAnalysis /> },
           { path: '/recruiter/analytics',             element: <RecruiterAnalytics /> },
-          { path: '/profile',                         element: <ProfilePage /> },
         ],
       },
     ],
   },
 
   // Catch-all
-  { path: '*', element: <Navigate to="/auth/login" replace /> },
+  { path: '*', element: <Navigate to="/" replace /> },
 ])

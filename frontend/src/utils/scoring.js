@@ -1,39 +1,5 @@
-// Scoring Engine Utilities
-// Aligned with docs/designs.md and docs/DesignDecisions.md (DD03, DD04, DD05)
-
-/**
- * Computes composite score across 4 pillars using dynamic macro weights
- * @param {{ skills: number, experience: number, projects: number, proof_of_work: number }} pillarScores
- * @param {{ skills: number, experience: number, projects: number, proof_of_work: number }} weights
- * @returns {number}
- */
-export function computeCompositeScore(pillarScores, weights) {
-  if (!pillarScores || !weights) return 0
-
-  const sumWeights =
-    (weights.skills || 0) +
-    (weights.experience || 0) +
-    (weights.projects || 0) +
-    (weights.proof_of_work || 0)
-
-  if (sumWeights === 0) return 0
-
-  const composite =
-    ((weights.skills || 0) * (pillarScores.skills || 0) +
-      (weights.experience || 0) * (pillarScores.experience || 0) +
-      (weights.projects || 0) * (pillarScores.projects || 0) +
-      (weights.proof_of_work || 0) * (pillarScores.proof_of_work || 0)) /
-    sumWeights
-
-  return Math.round(composite)
-}
-
-/**
- * Maps composite score to match tier badge and colors
- * @param {number} score
- */
-export function getMatchTier(score) {
-  if (score >= 85) {
+export function getMatchTier(tier) {
+  if (tier === 'exceptional') {
     return {
       tier: 'Exceptional Match',
       color: 'text-emerald-700',
@@ -43,7 +9,7 @@ export function getMatchTier(score) {
       action: 'Fast-track to onsite / direct interview',
     }
   }
-  if (score >= 70) {
+  if (tier === 'strong') {
     return {
       tier: 'Strong Match',
       color: 'text-blue-700',
@@ -53,7 +19,7 @@ export function getMatchTier(score) {
       action: 'High-priority recruiter phone screen',
     }
   }
-  if (score >= 55) {
+  if (tier === 'moderate') {
     return {
       tier: 'Moderate Match',
       color: 'text-amber-800',
@@ -63,7 +29,7 @@ export function getMatchTier(score) {
       action: 'Standard pipeline screen; review pillar gaps',
     }
   }
-  if (score >= 40) {
+  if (tier === 'marginal') {
     return {
       tier: 'Marginal Match',
       color: 'text-pink-700',
@@ -74,11 +40,18 @@ export function getMatchTier(score) {
     }
   }
   return {
-    tier: 'Weak Match',
+    tier: tier === 'weak' ? 'Weak Match' : 'Unranked',
     color: 'text-slate-600',
     bgColor: 'bg-slate-50 border-slate-200',
     badgeColor: 'bg-slate-100 text-slate-700',
     dotColor: 'bg-slate-400',
-    action: 'Filter out / reject',
+    action: tier === 'weak' ? 'Filter out / reject' : 'Review the available evaluation details',
   }
+}
+
+export function evaluationLabel(status) {
+  return {
+    pending: 'Evaluating', failed: 'Evaluation failed', provisional: 'Provisional',
+    unscored: 'Unranked',
+  }[status] ?? 'Unranked'
 }

@@ -1,0 +1,53 @@
+# Dependencies
+node_modules/
+.venv/
+venv/
+env/
+**/__pycache__/
+*.pyc
+
+# Build outputs
+dist/
+build/
+.next/
+.vite/
+*.tsbuildinfo
+
+# Backend & Prisma generated files
+backend/generated/
+generated/
+
+# Local File Uploads (StorageService fallback disk)
+uploads/
+**/uploads/
+
+# Test artifacts & Coverage
+/tests/*.pdf
+.pytest_cache/
+.coverage
+htmlcov/
+coverage/
+.nyc_output/
+
+# Logs & Debugging
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+pnpm-debug.log*
+
+# Local data & environment variables
+ml/sampleData/
+.env
+.env.*
+!.env.example
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.windsurf/
+.test/

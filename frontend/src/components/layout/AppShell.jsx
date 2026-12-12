@@ -17,7 +17,7 @@ export default function AppShell() {
       {/* Main content area — offset by sidebar on desktop */}
       <div className="flex flex-col flex-1 lg:pl-60 min-w-0">
         <Header />
-        <main className="flex-1 overflow-y-auto">
+        <main className="flex-1 overflow-y-auto bg-[radial-gradient(circle_at_92%_0%,rgba(32,82,149,.06),transparent_26rem)]">
           <Outlet />
         </main>
       </div>

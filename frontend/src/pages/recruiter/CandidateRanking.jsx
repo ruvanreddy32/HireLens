@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useUIStore } from '../../store/uiStore'
 import { useRecruiterStore } from '../../store/recruiterStore'
 import { MACRO_PRESETS } from '../../constants/macroPresets'
+import { evaluationLabel } from '../../utils/scoring'
 import Card from '../../components/ui/Card'
 import StatusBadge from '../../components/ui/StatusBadge'
 import CandidateComparisonModal from '../../components/recruiter/CandidateComparisonModal'
 import SmartBulkRejectModal from '../../components/recruiter/SmartBulkRejectModal'
 import CandidateWorkstationDossier from '../../components/recruiter/CandidateWorkstationDossier'
+import { formatSalaryRange, formatWorkMode } from '../../utils/format'
 
 export default function CandidateRanking() {
   const { setPageTitle } = useUIStore()
@@ -16,18 +18,17 @@ export default function CandidateRanking() {
 
   const {
     jobs,
-    selectedJobId,
+    selectedJobId: storedJobId,
     setSelectedJobId,
-    activePresetKey,
-    setActivePreset,
+    rankings,
+    rankingErrors,
+    refreshRanking,
+    updateJob,
     toggleJobStatus,
-    setCustomWeights,
-    getEffectiveWeights,
+    getCandidateRanking,
     getRankedCandidates,
     searchTerm,
     setSearchTerm,
-    filterKnockouts,
-    setFilterKnockouts,
     filterScoreTier,
     setFilterScoreTier,
     filterStatus,
@@ -35,7 +36,6 @@ export default function CandidateRanking() {
     toggleCandidateSelection,
     selectAllCandidates,
     batchUpdateStatus,
-    toggleBookmark,
     updateCandidateStatus,
     addCandidateNote,
     comparedCandidateIds,
@@ -48,25 +48,33 @@ export default function CandidateRanking() {
   } = useRecruiterStore()
 
   const [showWeightSliders, setShowWeightSliders] = useState(false)
+  const [weightDraft, setWeightDraft] = useState(null)
+  const [savingWeights, setSavingWeights] = useState(false)
+  const [saveError, setSaveError] = useState(null)
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false)
   const [isSmartRejectOpen, setIsSmartRejectOpen] = useState(false)
   const [selectedCandidateId, setSelectedCandidateId] = useState(null)
 
-  // Sync route param with store selectedJobId
+  const selectedJobId = routeJobId ?? 'all'
   useEffect(() => {
-    if (routeJobId && routeJobId !== selectedJobId) {
-      setSelectedJobId(routeJobId)
-    }
-  }, [routeJobId, selectedJobId, setSelectedJobId])
+    if (storedJobId !== selectedJobId) setSelectedJobId(selectedJobId)
+  }, [storedJobId, selectedJobId, setSelectedJobId])
 
   useEffect(() => {
-    setPageTitle('Candidate Ranking & Triage')
+    setPageTitle('Candidate Review')
     fetchRecruiterData()
   }, [setPageTitle, fetchRecruiterData])
 
-  const activeJob = jobs.find((j) => j.id === selectedJobId) || jobs[0]
-  const effectiveWeights = getEffectiveWeights()
-  const rankedCandidates = getRankedCandidates(selectedJobId)
+  const publishedJobs = jobs.filter((j) => j.status !== 'DRAFT')
+  const activeJob = publishedJobs.find((j) => j.id === selectedJobId) || null
+  const savedConfig = activeJob?.rankingConfig ?? { preset: 'balanced' }
+  const draft = weightDraft?.jobId === activeJob?.id ? weightDraft?.config : null
+  const activePresetKey = draft?.preset ?? savedConfig.preset
+  const activeRanking = rankings[activeJob?.id]
+  const publishedJobIds = new Set(publishedJobs.map((job) => job.id))
+  const effectiveWeights = draft?.weights ?? (draft ? MACRO_PRESETS[draft.preset].weights : null) ??
+    savedConfig.weights ?? MACRO_PRESETS[savedConfig.preset].weights
+  const rankedCandidates = getRankedCandidates(selectedJobId).filter((candidate) => publishedJobIds.has(candidate.jobId))
   const selectedCandidates = rankedCandidates.filter((c) => c.isSelected)
 
   // Total weight for percentage display
@@ -78,13 +86,27 @@ export default function CandidateRanking() {
 
   const handleSliderChange = (pillar, value) => {
     const val = parseInt(value) || 0
-    setCustomWeights({
-      ...effectiveWeights,
-      [pillar]: val,
-    })
+    setWeightDraft({ jobId: activeJob.id, config: { preset: 'custom', weights: { ...effectiveWeights, [pillar]: val } } })
+  }
+
+  const applyWeights = async () => {
+    if (!activeJob || !draft) return
+    setSavingWeights(true)
+    setSaveError(null)
+    try {
+      await updateJob(activeJob.id, { rankingConfig: draft })
+      setWeightDraft(null)
+    } catch (error) {
+      setSaveError(error.message || String(error))
+    } finally {
+      setSavingWeights(false)
+    }
   }
 
   const handleJobChange = (newJobId) => {
+    setWeightDraft(null)
+    setSaveError(null)
+    setShowWeightSliders(false)
     setSelectedJobId(newJobId)
     if (newJobId !== 'all') {
       navigate(`/recruiter/jobs/${newJobId}/candidates`)
@@ -102,9 +124,9 @@ export default function CandidateRanking() {
   const stageCounts = {
     all: jobCandidates.length,
     applied: jobCandidates.filter((c) => c.status === 'Applied').length,
-    reviewing: jobCandidates.filter((c) => c.status === 'Under Review' || c.status === 'Interviewing').length,
+    reviewing: jobCandidates.filter((c) => c.status === 'Under Review').length,
     shortlisted: jobCandidates.filter((c) => c.status === 'Shortlisted').length,
-    knockouts: jobCandidates.filter((c) => c.isKnockedOut).length,
+    interviewing: jobCandidates.filter((c) => c.status === 'Interviewing').length,
     rejected: jobCandidates.filter((c) => c.status === 'Rejected').length,
   }
 
@@ -131,14 +153,9 @@ export default function CandidateRanking() {
   }
 
   const handleStageTabClick = (stage) => {
-    if (stage === 'knockouts') {
-      setFilterKnockouts('knockouts_only')
-      setFilterStatus('all')
-    } else if (stage === 'all') {
-      setFilterKnockouts('all')
+    if (stage === 'all') {
       setFilterStatus('all')
     } else {
-      setFilterKnockouts('all')
       setFilterStatus(stage)
     }
     setSelectedCandidateId(null)
@@ -149,7 +166,7 @@ export default function CandidateRanking() {
   // Get compared candidates objects
   const comparedCandidates = candidates.filter((c) =>
     comparedCandidateIds.includes(c.id)
-  )
+  ).map(getCandidateRanking)
 
   const handleOpenCompare = () => {
     // If user has selected items via checkbox, set compared ids to selected
@@ -164,7 +181,7 @@ export default function CandidateRanking() {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto pb-28">
+    <div className="p-5 space-y-4 max-w-7xl mx-auto pb-28">
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-lg flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -183,226 +200,70 @@ export default function CandidateRanking() {
       {loading && candidates.length === 0 && (
         <div className="py-20 text-center space-y-2">
           <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs text-on-surface-variant">Fetching live candidates from backend...</p>
+          <p className="text-xs text-on-surface-variant">Loading candidates...</p>
         </div>
       )}
 
-      {/* Requisition Header & Switcher */}
-      <Card className="space-y-4 border border-outline-variant/70">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Job Header & Switcher */}
+      <Card className="p-4 space-y-3 border border-outline-variant/70">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary">
-                <span className="material-symbols-outlined text-[16px]">work</span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary shrink-0">
+                <span className="material-symbols-outlined text-[15px]">work</span>
               </span>
-              <span className="text-xs text-secondary uppercase tracking-wider font-semibold">
-                Requisition Evaluation
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Live Ranking
-              </span>
-            </div>
-
-            <div className="flex items-center gap-3 pt-1">
               <select
                 value={selectedJobId || 'all'}
                 onChange={(e) => handleJobChange(e.target.value)}
-                className="bg-surface-container-low border border-outline-variant rounded-lg px-3 py-1.5 text-base font-bold text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/30"
+                className="bg-surface-container-low border border-outline-variant rounded-lg px-3 py-1.5 text-sm font-bold text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/30"
               >
-                <option value="all">All Published Openings ({jobs.filter((j) => j.status !== 'DRAFT').length})</option>
-                {jobs
-                  .filter((j) => j.status !== 'DRAFT')
-                  .map((j) => (
-                    <option key={j.id} value={j.id}>
-                      {j.title} ({j.department}) {j.status === 'PAUSED' ? '— [Paused]' : ''}
-                    </option>
-                  ))}
+                <option value="all">All Published Openings ({publishedJobs.length})</option>
+                {publishedJobs.map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {j.title} ({j.department}) {j.status === 'PAUSED' ? '— [Paused]' : ''}
+                  </option>
+                ))}
               </select>
             </div>
 
             {activeJob && selectedJobId !== 'all' && (
-              <div className="flex items-center gap-3 flex-wrap pt-0.5">
-                <p className="text-xs text-on-surface-variant">
-                  {activeJob.department} • {activeJob.location} ({activeJob.workMode}) • {activeJob.minExperience}–{activeJob.maxExperience} yrs required • ₹{(activeJob.minSalary/1000).toFixed(0)}k–₹{(activeJob.maxSalary/1000).toFixed(0)}k
-                </p>
-                <button
-                  onClick={() => toggleJobStatus(activeJob.id)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors border shadow-sm ${
-                    activeJob.isActive
-                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
-                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
-                  }`}
-                  title={activeJob.isActive ? 'Pause taking new applications' : 'Resume taking new applications'}
-                >
-                  <span className="material-symbols-outlined text-[15px]">
-                    {activeJob.isActive ? 'pause_circle' : 'play_circle'}
-                  </span>
-                  <span>{activeJob.isActive ? 'Pause Applications' : 'Resume Applications'}</span>
-                </button>
-              </div>
+              <p className="text-xs text-on-surface-variant pl-8">
+                {activeJob.department} • {activeJob.location} ({formatWorkMode(activeJob.workMode)}) •{' '}
+                {activeJob.maxExperience
+                  ? `${activeJob.minExperience || 0}–${activeJob.maxExperience} yrs required`
+                  : `${activeJob.minExperience || 0}+ yrs required`}{' '}
+                • {formatSalaryRange(activeJob.minSalary, activeJob.maxSalary)}
+              </p>
             )}
           </div>
 
-          {/* Quick counts */}
-          <div className="grid grid-cols-3 gap-2 shrink-0">
-            <div className="bg-surface-container-low p-2.5 rounded-lg text-center min-w-[85px]">
-              <span className="text-lg font-bold text-on-surface block leading-tight">
-                {rankedCandidates.length}
-              </span>
-              <span className="text-[10px] text-on-surface-variant">In Queue</span>
-            </div>
-            <div className="bg-blue-50 p-2.5 rounded-lg text-center min-w-[85px]">
-              <span className="text-lg font-bold text-primary block leading-tight">
-                {rankedCandidates.filter((c) => c.status === 'Shortlisted').length}
-              </span>
-              <span className="text-[10px] text-blue-700 font-medium">Shortlisted</span>
-            </div>
-            <div className="bg-amber-50 p-2.5 rounded-lg text-center min-w-[85px]">
-              <span className="text-lg font-bold text-amber-800 block leading-tight">
-                {rankedCandidates.filter((c) => c.isKnockedOut).length}
-              </span>
-              <span className="text-[10px] text-amber-800 font-medium">Knocked Out</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Paused Notice Banner */}
-        {activeJob && !activeJob.isActive && selectedJobId !== 'all' && (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900 shadow-sm">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-amber-700 text-[20px]">pause_circle</span>
-              <div>
-                <p className="font-bold">Applications are currently paused for this role</p>
-                <p className="text-[11px] text-amber-800">Job seekers cannot submit new applications. Existing candidates remain accessible below.</p>
-              </div>
-            </div>
+          {activeJob && selectedJobId !== 'all' && (
             <button
               onClick={() => toggleJobStatus(activeJob.id)}
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold text-xs transition-colors flex items-center gap-1 self-start sm:self-auto shadow-sm"
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors border shadow-sm self-start md:self-auto shrink-0 ${
+                activeJob.isActive
+                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+              }`}
+              title={activeJob.isActive ? 'Pause taking new applications' : 'Resume taking new applications'}
             >
-              <span className="material-symbols-outlined text-[16px]">play_circle</span>
-              <span>Resume Applications</span>
-            </button>
-          </div>
-        )}
-
-        {/* Scoring Engine Presets & Sliders Bar (DD03) */}
-        <div className="pt-3 border-t border-outline-variant/60 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {Object.values(MACRO_PRESETS).map((preset) => (
-                <button
-                  key={preset.key}
-                  onClick={() => setActivePreset(preset.key)}
-                  className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all ${
-                    activePresetKey === preset.key
-                      ? 'bg-primary text-on-primary shadow-sm'
-                      : 'bg-surface-container-low text-secondary hover:text-on-surface'
-                  }`}
-                >
-                  {preset.name}
-                </button>
-              ))}
-            </div>
-
-            <button
-              onClick={() => setShowWeightSliders(!showWeightSliders)}
-              className="text-xs font-semibold text-primary hover:underline flex items-center gap-1 self-start sm:self-auto"
-            >
-              <span>{showWeightSliders ? 'Hide Sliders' : 'Customize Sliders'}</span>
               <span className="material-symbols-outlined text-[16px]">
-                {showWeightSliders ? 'expand_less' : 'tune'}
+                {activeJob.isActive ? 'pause_circle' : 'play_circle'}
               </span>
+              <span>{activeJob.isActive ? 'Pause Applications' : 'Resume Applications'}</span>
             </button>
-          </div>
-
-          {/* Expandable Custom Weight Sliders */}
-          {showWeightSliders && (
-            <div className="bg-surface-container-low p-4 rounded-xl border border-outline-variant space-y-3 transition-all">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-on-surface">Dynamic Pillar Weight Calibrator</span>
-                <span className="text-[11px] text-on-surface-variant">
-                  Adjust sliders to dynamically re-rank all applicants in real time
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-1">
-                {/* Skills Slider */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="font-semibold text-on-surface">1. Skills</span>
-                    <span className="font-bold text-primary">
-                      {Math.round(((effectiveWeights.skills || 0) / totalWeight) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={effectiveWeights.skills || 0}
-                    onChange={(e) => handleSliderChange('skills', e.target.value)}
-                    className="w-full accent-primary cursor-pointer"
-                  />
-                </div>
-
-                {/* Experience Slider */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="font-semibold text-on-surface">2. Experience</span>
-                    <span className="font-bold text-blue-600">
-                      {Math.round(((effectiveWeights.experience || 0) / totalWeight) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={effectiveWeights.experience || 0}
-                    onChange={(e) => handleSliderChange('experience', e.target.value)}
-                    className="w-full accent-blue-600 cursor-pointer"
-                  />
-                </div>
-
-                {/* Projects Slider */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="font-semibold text-on-surface">3. Projects</span>
-                    <span className="font-bold text-purple-600">
-                      {Math.round(((effectiveWeights.projects || 0) / totalWeight) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={effectiveWeights.projects || 0}
-                    onChange={(e) => handleSliderChange('projects', e.target.value)}
-                    className="w-full accent-purple-600 cursor-pointer"
-                  />
-                </div>
-
-                {/* Proof of Work Slider */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="font-semibold text-on-surface">4. Proof of Work (Code)</span>
-                    <span className="font-bold text-emerald-600">
-                      {Math.round(((effectiveWeights.proof_of_work || 0) / totalWeight) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={effectiveWeights.proof_of_work || 0}
-                    onChange={(e) => handleSliderChange('proof_of_work', e.target.value)}
-                    className="w-full accent-emerald-600 cursor-pointer"
-                  />
-                </div>
-              </div>
-            </div>
           )}
         </div>
+
+        {/* Slim Paused Notice Banner (single toggle lives in header above) */}
+        {activeJob && !activeJob.isActive && selectedJobId !== 'all' && (
+          <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-center gap-2 text-xs text-amber-900">
+            <span className="material-symbols-outlined text-amber-700 text-[18px] shrink-0">pause_circle</span>
+            <p>
+              <span className="font-semibold">Applications paused:</span> Job seekers cannot submit new applications, while existing candidates remain accessible below.
+            </p>
+          </div>
+        )}
       </Card>
 
       {/* Interactive Pipeline Stage Tabs */}
@@ -410,16 +271,14 @@ export default function CandidateRanking() {
         {[
           { key: 'all', label: 'All Candidates', count: stageCounts.all, color: 'text-on-surface' },
           { key: 'Applied', label: 'Applied', count: stageCounts.applied, color: 'text-secondary' },
+          { key: 'Under Review', label: 'Under Review', count: stageCounts.reviewing, color: 'text-amber-800' },
           { key: 'Shortlisted', label: 'Shortlisted', count: stageCounts.shortlisted, color: 'text-emerald-700' },
-          { key: 'Under Review', label: 'In Interview', count: stageCounts.reviewing, color: 'text-purple-700' },
-          { key: 'knockouts', label: 'Knockouts', count: stageCounts.knockouts, color: 'text-red-700' },
+          { key: 'Interviewing', label: 'Interviewing', count: stageCounts.interviewing, color: 'text-purple-700' },
           { key: 'Rejected', label: 'Rejected', count: stageCounts.rejected, color: 'text-error' },
         ].map((tab) => {
           const isActive =
-            tab.key === 'knockouts'
-              ? filterKnockouts === 'knockouts_only'
-              : tab.key === 'all'
-              ? filterKnockouts !== 'knockouts_only' && filterStatus === 'all'
+            tab.key === 'all'
+              ? filterStatus === 'all'
               : filterStatus === tab.key
 
           return (
@@ -447,46 +306,187 @@ export default function CandidateRanking() {
         })}
       </div>
 
-      {/* Search, Filter & View Switcher Toolbar */}
-      <Card className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 border border-outline-variant/70 shadow-card">
-        {/* Search Input */}
-        <div className="relative flex-1 max-w-sm">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-outline pointer-events-none">
-            <span className="material-symbols-outlined text-[18px]">search</span>
-          </span>
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search candidate, company, or skill..."
-            className="w-full bg-surface-container-low text-on-surface placeholder:text-outline text-xs pl-9 pr-3 py-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all border border-transparent focus:border-primary/40"
-          />
+      {/* Search, Filter & Scoring Weights Toolbar */}
+      <Card className="p-3 border border-outline-variant/70 shadow-card space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          {/* Search Input */}
+          <div className="relative flex-1 max-w-sm">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-outline pointer-events-none">
+              <span className="material-symbols-outlined text-[18px]">search</span>
+            </span>
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search candidate, company, or skill..."
+              className="w-full bg-surface-container-low text-on-surface placeholder:text-outline text-xs pl-9 pr-3 py-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all border border-transparent focus:border-primary/40"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Collapsible Scoring Weights Toggle */}
+            <button
+              type="button"
+              onClick={() => setShowWeightSliders((prev) => !prev)}
+              aria-expanded={showWeightSliders}
+              disabled={!activeJob}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+                showWeightSliders
+                  ? 'bg-primary/10 border-primary/40 text-primary'
+                  : 'bg-surface-container-low border-outline-variant/80 text-on-surface hover:border-primary/40'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[15px]">tune</span>
+              <span>
+                {activeJob ? `Weights: ${MACRO_PRESETS[activeRanking?.rankingConfig.preset ?? savedConfig.preset]?.name}` : 'Select a job to change weights'}
+              </span>
+              <span className="material-symbols-outlined text-[15px]">
+                {showWeightSliders ? 'expand_less' : 'expand_more'}
+              </span>
+            </button>
+
+            {/* Tier Filter */}
+            <select
+              value={filterScoreTier}
+              onChange={(e) => setFilterScoreTier(e.target.value)}
+              className="bg-surface-container-low border border-outline-variant/80 rounded-xl px-3 py-1.5 text-xs text-on-surface font-semibold focus:outline-none focus:ring-2 focus:ring-primary/30"
+            >
+              <option value="all">All Match Tiers</option>
+              <option value="exceptional">Exceptional (85%+)</option>
+              <option value="strong">Strong (70–84%)</option>
+              <option value="moderate">Moderate (55–69%)</option>
+              <option value="marginal">Marginal (40–54%)</option>
+              <option value="weak">Weak (&lt;40%)</option>
+            </select>
+
+            {/* Bulk Reject button */}
+            <button
+              onClick={() => setIsSmartRejectOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 hover:border-red-300 transition-all shadow-subtle"
+              title="Bulk reject candidates by criteria"
+            >
+              <span className="material-symbols-outlined text-[15px]">auto_delete</span>
+              <span>Bulk Reject</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Tier Filter */}
-          <select
-            value={filterScoreTier}
-            onChange={(e) => setFilterScoreTier(e.target.value)}
-            className="bg-surface-container-low border border-outline-variant/80 rounded-xl px-3 py-1.5 text-xs text-on-surface font-semibold focus:outline-none focus:ring-2 focus:ring-primary/30"
-          >
-            <option value="all">All Match Tiers</option>
-            <option value="exceptional">Exceptional (85%+)</option>
-            <option value="strong">Strong (70–84%)</option>
-            <option value="moderate">Moderate (55–69%)</option>
-            <option value="marginal">Marginal (&lt;55%)</option>
-          </select>
+        {/* Collapsible Scoring Presets & Weight Sliders */}
+        {showWeightSliders && activeJob && (
+          <div className="bg-surface-container-low p-4 rounded-xl border border-outline-variant space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {Object.values(MACRO_PRESETS).filter((preset) => preset.key !== 'custom').map((preset) => (
+                  <button
+                    key={preset.key}
+                    disabled={savingWeights}
+                    onClick={() => setWeightDraft({ jobId: activeJob.id, config: { preset: preset.key } })}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all ${
+                      activePresetKey === preset.key
+                        ? 'bg-primary text-on-primary shadow-sm'
+                        : 'bg-surface border border-outline-variant/70 text-secondary hover:text-on-surface'
+                    }`}
+                    title={preset.description}
+                  >
+                    {preset.name}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-on-surface-variant shrink-0">
+                Apply to save the weights and update the ranking.
+              </span>
+            </div>
 
-          {/* ⚡ Smart Bulk Reject button */}
-          <button
-            onClick={() => setIsSmartRejectOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 hover:border-red-300 transition-all shadow-subtle"
-            title="Bulk reject candidates by rule"
-          >
-            <span className="material-symbols-outlined text-[15px]">auto_delete</span>
-            <span>Smart Reject</span>
-          </button>
-        </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-1 border-t border-outline-variant/50">
+              {/* Skills Slider */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="font-semibold text-on-surface">1. Skills</span>
+                  <span className="font-bold text-primary">
+                    {Math.round(((effectiveWeights.skills || 0) / totalWeight) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  disabled={savingWeights}
+                  min="0"
+                  max="100"
+                  value={effectiveWeights.skills || 0}
+                  onChange={(e) => handleSliderChange('skills', e.target.value)}
+                  className="w-full accent-primary cursor-pointer"
+                />
+              </div>
+
+              {/* Experience Slider */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="font-semibold text-on-surface">2. Experience</span>
+                  <span className="font-bold text-blue-600">
+                    {Math.round(((effectiveWeights.experience || 0) / totalWeight) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  disabled={savingWeights}
+                  min="0"
+                  max="100"
+                  value={effectiveWeights.experience || 0}
+                  onChange={(e) => handleSliderChange('experience', e.target.value)}
+                  className="w-full accent-blue-600 cursor-pointer"
+                />
+              </div>
+
+              {/* Projects Slider */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="font-semibold text-on-surface">3. Projects</span>
+                  <span className="font-bold text-purple-600">
+                    {Math.round(((effectiveWeights.projects || 0) / totalWeight) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  disabled={savingWeights}
+                  min="0"
+                  max="100"
+                  value={effectiveWeights.projects || 0}
+                  onChange={(e) => handleSliderChange('projects', e.target.value)}
+                  className="w-full accent-purple-600 cursor-pointer"
+                />
+              </div>
+
+              {/* Code & Projects Slider */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="font-semibold text-on-surface">4. Code & Projects</span>
+                  <span className="font-bold text-emerald-600">
+                    {Math.round(((effectiveWeights.proof_of_work || 0) / totalWeight) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  disabled={savingWeights}
+                  min="0"
+                  max="100"
+                  value={effectiveWeights.proof_of_work || 0}
+                  onChange={(e) => handleSliderChange('proof_of_work', e.target.value)}
+                  className="w-full accent-emerald-600 cursor-pointer"
+                />
+              </div>
+            </div>
+            {saveError && <p role="alert" className="text-xs text-red-700">{saveError}</p>}
+            <button type="button" onClick={applyWeights} disabled={!draft || savingWeights || !Object.values(effectiveWeights).some(Boolean)}
+              className="px-3 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold disabled:opacity-50">
+              {savingWeights ? 'Applying...' : 'Apply'}
+            </button>
+          </div>
+        )}
+        {activeJob && rankingErrors[activeJob.id] && (
+          <p role="alert" className="text-xs text-red-700">
+            Candidate ranking could not be refreshed.{' '}
+            <button type="button" className="underline" onClick={() => refreshRanking(activeJob.id)}>Retry</button>
+          </p>
+        )}
       </Card>
 
       {/* Zero state if no ranked candidates */}
@@ -495,12 +495,11 @@ export default function CandidateRanking() {
           <span className="material-symbols-outlined text-[48px] text-outline">search_off</span>
           <h3 className="text-base font-bold text-on-surface">No candidates match current criteria</h3>
           <p className="text-xs text-secondary max-w-md mx-auto">
-            Try resetting your search query, knockout filter, or stage filter to view available applicants.
+            Try resetting your search query, qualification filter, or stage filter to view available applicants.
           </p>
           <button
             onClick={() => {
               setSearchTerm('')
-              setFilterKnockouts('all')
               setFilterScoreTier('all')
               setFilterStatus('all')
             }}
@@ -530,7 +529,7 @@ export default function CandidateRanking() {
                   title="Select all filtered candidates"
                 />
                 <span className="font-bold text-on-surface tracking-tight">
-                  Queue ({rankedCandidates.length})
+                  Candidates ({rankedCandidates.length})
                 </span>
               </div>
             </div>
@@ -540,15 +539,20 @@ export default function CandidateRanking() {
               {rankedCandidates.map((candidate, idx) => {
                 const isSelected = activeCandidate?.id === candidate.id
 
+                const startsJob = selectedJobId === 'all' && rankedCandidates[idx - 1]?.jobId !== candidate.jobId
                 return (
+                  <Fragment key={candidate.id}>
+                  {startsJob && (
+                    <button type="button" onClick={() => handleJobChange(candidate.jobId)} className="pt-2 text-left text-xs font-bold text-primary">
+                      {publishedJobs.find((job) => job.id === candidate.jobId)?.title}
+                      {rankingErrors[candidate.jobId] ? ' (ranking unavailable)' : ''}
+                    </button>
+                  )}
                   <div
-                    key={candidate.id}
                     onClick={() => setSelectedCandidateId(candidate.id)}
                     className={`p-3.5 rounded-2xl border transition-all duration-150 cursor-pointer relative ${
                       isSelected
                         ? 'border-primary bg-gradient-to-r from-blue-50/80 via-white to-surface-container-lowest ring-1 ring-primary/30 shadow-card border-l-4 border-l-primary'
-                        : candidate.isKnockedOut
-                        ? 'border-red-200/90 bg-red-50/25 hover:border-red-300'
                         : 'border-outline-variant/70 bg-surface-container-lowest hover:border-primary/40 hover:bg-surface-container-low/40 hover:shadow-subtle'
                     }`}
                   >
@@ -574,15 +578,15 @@ export default function CandidateRanking() {
                           >
                             {candidate.initials}
                           </div>
-                          <div
+                          {candidate.rank !== null && <div
                             className={`absolute -top-1.5 -left-1.5 w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center shadow-xs ${
                               candidate.rank === 1
                                 ? 'bg-primary text-on-primary'
                                 : 'bg-surface-container-highest text-on-surface'
                             }`}
                           >
-                            {candidate.rank || idx + 1}
-                          </div>
+                            {candidate.rank}
+                          </div>}
                         </div>
 
                         {/* Name & Role */}
@@ -591,12 +595,19 @@ export default function CandidateRanking() {
                             <span className="text-xs font-bold text-on-surface truncate">
                               {candidate.name}
                             </span>
-                            {candidate.isKnockedOut && (
+                            {Boolean(
+                              candidate.github_telemetry?.verified ||
+                              candidate.githubProfile?.verified ||
+                              candidate.parsedInfo?.github_telemetry?.verified
+                            ) && (
                               <span
-                                className="material-symbols-outlined text-[14px] text-red-600"
-                                title="Knocked out by screening rules"
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0"
+                                title={`Verified GitHub: @${candidate.github_telemetry?.github_username || candidate.githubProfile?.github_username || candidate.parsedInfo?.github_telemetry?.github_username || ''}`}
                               >
-                                block
+                                <span className="material-symbols-outlined text-[12px]" style={{ fontVariationSettings: "'FILL' 1" }}>
+                                  verified
+                                </span>
+                                <span>Verified</span>
                               </span>
                             )}
                           </div>
@@ -609,55 +620,41 @@ export default function CandidateRanking() {
                         </div>
                       </div>
 
-                      {/* Right Side: Score Pill + Bookmark */}
+                      {/* Right Side: Score Pill */}
                       <div className="flex flex-col items-end gap-1.5 shrink-0">
                         <span
                           className={`px-2 py-0.5 rounded-md text-[11px] font-bold shadow-subtle ${
-                            candidate.overallScore >= 85
+                            candidate.tierCode === 'exceptional'
                               ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/90'
-                              : candidate.overallScore >= 70
+                              : candidate.tierCode === 'strong'
                               ? 'bg-blue-50 text-primary border border-blue-200/90'
-                              : candidate.overallScore >= 55
+                              : candidate.tierCode === 'moderate'
                               ? 'bg-amber-50 text-amber-800 border border-amber-200/90'
+                              : candidate.overallScore === null
+                              ? 'bg-surface-container text-secondary'
                               : 'bg-red-50 text-red-800 border border-red-200/90'
                           }`}
                         >
-                          {candidate.overallScore}%
+                          {candidate.overallScore === null ? evaluationLabel(candidate.evaluationStatus) : `${candidate.overallScore}%`}
                         </span>
 
                         <div className="flex items-center gap-1">
                           <StatusBadge status={candidate.status} />
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              toggleBookmark(candidate.id)
-                            }}
-                            className="text-secondary hover:text-primary transition-colors p-0.5"
-                            title="Bookmark"
-                          >
-                            <span
-                              className="material-symbols-outlined text-[15px]"
-                              style={{ fontVariationSettings: candidate.isBookmarked ? "'FILL' 1" : "'FILL' 0" }}
-                            >
-                              bookmark
-                            </span>
-                          </button>
                         </div>
                       </div>
                     </div>
                   </div>
+                  </Fragment>
                 )
               })}
             </div>
           </div>
 
-          {/* Right Column: Active Candidate Dossier */}
+          {/* Right Column: Active Candidate Profile */}
           <div className="flex-1 min-w-0 w-full sticky top-4 max-h-[calc(100vh-140px)] overflow-y-auto pr-1">
             <CandidateWorkstationDossier
               candidate={activeCandidate}
-              job={activeJob}
               onUpdateStatus={updateCandidateStatus}
-              onToggleBookmark={toggleBookmark}
               onAddNote={addCandidateNote}
               onToggleCompare={toggleCompareCandidate}
               isComparing={comparedCandidateIds.includes(activeCandidate?.id)}

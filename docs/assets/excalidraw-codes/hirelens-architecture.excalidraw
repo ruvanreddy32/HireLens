@@ -1,0 +1,57 @@
+{
+  "type": "excalidraw",
+  "version": 2,
+  "source": "https://excalidraw.com",
+  "elements": [
+    { "id": "nest_group", "type": "rectangle", "x": 380, "y": 80, "width": 280, "height": 500, "strokeColor": "#b197fc", "backgroundColor": "transparent", "fillStyle": "solid", "strokeStyle": "dashed", "strokeWidth": 2, "roughness": 1, "roundness": { "type": 3 } },
+    { "id": "nest_group_lbl", "type": "text", "x": 400, "y": 92, "width": 240, "height": 25, "text": "NestJS Application", "fontSize": 18, "fontFamily": 1, "strokeColor": "#d0bfff", "textAlign": "center" },
+
+    { "id": "webapp", "type": "rectangle", "x": 40, "y": 150, "width": 160, "height": 70, "strokeColor": "#1e1e1e", "backgroundColor": "#a5d8ff", "fillStyle": "solid", "roughness": 1, "roundness": { "type": 3 } },
+    { "id": "webapp_txt", "type": "text", "x": 75, "y": 173, "width": 90, "height": 25, "text": "Web App", "fontSize": 20, "fontFamily": 1, "textAlign": "center" },
+
+    { "id": "bullmq", "type": "rectangle", "x": 40, "y": 390, "width": 220, "height": 80, "strokeColor": "#1e1e1e", "backgroundColor": "#ffec99", "fillStyle": "solid", "roughness": 1, "roundness": { "type": 3 } },
+    { "id": "bullmq_txt", "type": "text", "x": 60, "y": 407, "width": 180, "height": 45, "text": "BullMQ Queue\n(backed by Redis)", "fontSize": 18, "fontFamily": 1, "textAlign": "center" },
+
+    { "id": "nestjs_api", "type": "rectangle", "x": 410, "y": 145, "width": 220, "height": 80, "strokeColor": "#1e1e1e", "backgroundColor": "#d0bfff", "fillStyle": "solid", "roughness": 1, "roundness": { "type": 3 } },
+    { "id": "nestjs_api_txt", "type": "text", "x": 435, "y": 173, "width": 170, "height": 25, "text": "NestJS REST API", "fontSize": 20, "fontFamily": 1, "textAlign": "center" },
+
+    { "id": "worker", "type": "rectangle", "x": 410, "y": 470, "width": 220, "height": 80, "strokeColor": "#1e1e1e", "backgroundColor": "#ffd8a8", "fillStyle": "solid", "roughness": 1, "roundness": { "type": 3 } },
+    { "id": "worker_txt", "type": "text", "x": 445, "y": 498, "width": 150, "height": 25, "text": "BullMQ Worker", "fontSize": 20, "fontFamily": 1, "textAlign": "center" },
+
+    { "id": "postgres", "type": "rectangle", "x": 960, "y": 140, "width": 220, "height": 80, "strokeColor": "#1e1e1e", "backgroundColor": "#b2f2bb", "fillStyle": "solid", "roughness": 1, "roundness": { "type": 3 } },
+    { "id": "postgres_txt", "type": "text", "x": 1015, "y": 168, "width": 110, "height": 25, "text": "PostgreSQL", "fontSize": 20, "fontFamily": 1, "textAlign": "center" },
+
+    { "id": "s3", "type": "rectangle", "x": 960, "y": 310, "width": 220, "height": 80, "strokeColor": "#1e1e1e", "backgroundColor": "#b2f2bb", "fillStyle": "solid", "roughness": 1, "roundness": { "type": 3 } },
+    { "id": "s3_txt", "type": "text", "x": 985, "y": 327, "width": 170, "height": 45, "text": "Resume PDFs\n(S3 or Local Disk)", "fontSize": 18, "fontFamily": 1, "textAlign": "center" },
+
+    { "id": "fastapi", "type": "rectangle", "x": 960, "y": 475, "width": 220, "height": 80, "strokeColor": "#1e1e1e", "backgroundColor": "#ffc9c9", "fillStyle": "solid", "roughness": 1, "roundness": { "type": 3 } },
+    { "id": "fastapi_txt", "type": "text", "x": 1030, "y": 503, "width": 80, "height": 25, "text": "FastAPI", "fontSize": 20, "fontFamily": 1, "textAlign": "center" },
+
+    { "id": "arr_web_nest", "type": "arrow", "x": 200, "y": 185, "width": 210, "height": 0, "points": [[0, 0], [210, 0]], "endArrowhead": "arrow" },
+    { "id": "lbl_web_nest", "type": "text", "x": 240, "y": 158, "width": 120, "height": 20, "text": "REST requests", "fontSize": 15, "fontFamily": 1 },
+
+    { "id": "arr_nest_q", "type": "arrow", "x": 410, "y": 210, "width": -260, "height": 180, "points": [[0, 0], [-260, 0], [-260, 180]], "endArrowhead": "arrow" },
+    { "id": "lbl_nest_q", "type": "text", "x": 165, "y": 275, "width": 180, "height": 20, "text": "Enqueue parse/score job", "fontSize": 15, "fontFamily": 1 },
+
+    { "id": "arr_q_work", "type": "arrow", "x": 150, "y": 470, "width": 260, "height": 40, "points": [[0, 0], [0, 40], [260, 40]], "endArrowhead": "arrow" },
+    { "id": "lbl_q_work", "type": "text", "x": 195, "y": 485, "width": 110, "height": 20, "text": "Dispatch job", "fontSize": 15, "fontFamily": 1 },
+
+    { "id": "arr_nest_pg", "type": "arrow", "x": 630, "y": 165, "width": 330, "height": 0, "points": [[0, 0], [330, 0]], "startArrowhead": "arrow", "endArrowhead": "arrow" },
+    { "id": "lbl_nest_pg", "type": "text", "x": 720, "y": 138, "width": 150, "height": 20, "text": "Read/write records", "fontSize": 15, "fontFamily": 1 },
+
+    { "id": "arr_nest_s3", "type": "arrow", "x": 630, "y": 195, "width": 330, "height": 140, "points": [[0, 0], [180, 0], [180, 140], [330, 140]], "startArrowhead": "arrow", "endArrowhead": "arrow" },
+    { "id": "lbl_nest_s3", "type": "text", "x": 775, "y": 235, "width": 170, "height": 20, "text": "Store and serve PDFs", "fontSize": 15, "fontFamily": 1 },
+
+    { "id": "arr_nest_api", "type": "arrow", "x": 630, "y": 215, "width": 330, "height": 280, "points": [[0, 0], [100, 0], [100, 280], [330, 280]], "startArrowhead": "arrow", "endArrowhead": "arrow" },
+    { "id": "lbl_nest_api", "type": "text", "x": 640, "y": 335, "width": 180, "height": 20, "text": "Reweight saved scores", "fontSize": 15, "fontFamily": 1 },
+
+    { "id": "arr_work_s3", "type": "arrow", "x": 630, "y": 485, "width": 330, "height": -120, "points": [[0, 0], [220, 0], [220, -120], [330, -120]], "startArrowhead": "arrow", "endArrowhead": "arrow" },
+    { "id": "lbl_work_s3", "type": "text", "x": 775, "y": 410, "width": 180, "height": 20, "text": "Read PDF when needed", "fontSize": 15, "fontFamily": 1 },
+
+    { "id": "arr_work_api", "type": "arrow", "x": 630, "y": 530, "width": 330, "height": 0, "points": [[0, 0], [330, 0]], "startArrowhead": "arrow", "endArrowhead": "arrow" },
+    { "id": "lbl_work_api", "type": "text", "x": 715, "y": 538, "width": 160, "height": 20, "text": "Parse & score resume", "fontSize": 15, "fontFamily": 1 },
+
+    { "id": "arr_work_pg", "type": "arrow", "x": 520, "y": 550, "width": 550, "height": -510, "points": [[0, 0], [0, 50], [-490, 50], [-490, -510], [550, -510], [550, -410]], "endArrowhead": "arrow" },
+    { "id": "lbl_work_pg", "type": "text", "x": 450, "y": 15, "width": 220, "height": 20, "text": "Save parsed data and scores", "fontSize": 15, "fontFamily": 1 }
+  ]
+}

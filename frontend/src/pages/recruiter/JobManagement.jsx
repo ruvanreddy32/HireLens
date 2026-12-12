@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useUIStore } from '../../store/uiStore'
 import { useRecruiterStore } from '../../store/recruiterStore'
 import { MACRO_PRESETS } from '../../constants/macroPresets'
 import Card from '../../components/ui/Card'
+import JobEditorModal from '../../components/recruiter/JobEditorModal'
+import { formatSalaryRange } from '../../utils/format'
 
 export default function JobManagement() {
   const { setPageTitle } = useUIStore()
@@ -24,10 +26,18 @@ export default function JobManagement() {
 
   // Toast feedback
   const [toast, setToast] = useState(null)
+  const toastTimerRef = useRef(null)
   const showToast = (message, type = 'success') => {
     setToast({ message, type })
-    setTimeout(() => setToast(null), 3500)
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => setToast(null), 3500)
   }
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    }
+  }, [])
 
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -37,13 +47,13 @@ export default function JobManagement() {
   const initialForm = {
     title: '',
     department: '',
-    location: 'San Francisco, CA',
+    location: 'Bengaluru, Karnataka',
     workMode: 'Hybrid',
     employmentType: 'Full-time',
     minExperience: 3,
     maxExperience: 6,
-    minSalary: 140000,
-    maxSalary: 185000,
+    minSalary: 1200000,
+    maxSalary: 1800000,
     education: "Bachelor's Degree in CS or equivalent",
     requiredSkills: ['React', 'TypeScript', 'TailwindCSS'],
     preferredSkills: ['Next.js', 'GraphQL'],
@@ -54,11 +64,9 @@ export default function JobManagement() {
   }
 
   const [formData, setFormData] = useState(initialForm)
-  const [skillInput, setSkillInput] = useState('')
-  const [prefSkillInput, setPrefSkillInput] = useState('')
 
   useEffect(() => {
-    setPageTitle('Job Requisitions')
+    setPageTitle('Job Postings')
     fetchRecruiterData()
   }, [setPageTitle, fetchRecruiterData])
 
@@ -107,10 +115,10 @@ export default function JobManagement() {
 
       if (editingJob) {
         await updateJob(editingJob.id, draftPayload)
-        showToast('Draft requisition saved')
+        showToast('Draft job saved')
       } else {
         await createJob(draftPayload)
-        showToast('Requisition saved to Drafts')
+        showToast('Job saved to Drafts')
       }
       setIsModalOpen(false)
     } catch (err) {
@@ -121,7 +129,7 @@ export default function JobManagement() {
   const handlePublishJob = async (e) => {
     if (e) e.preventDefault()
     if (!formData.title.trim()) {
-      showToast('Requisition title is required', 'error')
+      showToast('Job title is required', 'error')
       return
     }
 
@@ -137,20 +145,20 @@ export default function JobManagement() {
         await updateJob(editingJob.id, payload)
         showToast(
           targetStatus === 'ACTIVE'
-            ? 'Requisition is live and accepting applications'
-            : 'Requisition saved (applications paused)'
+            ? 'Job posting is live and accepting applications'
+            : 'Job saved (applications paused)'
         )
       } else {
         await createJob(payload)
         showToast(
           targetStatus === 'ACTIVE'
-            ? 'New requisition published and live!'
-            : 'New requisition created (intake paused)'
+            ? 'New job published and live!'
+            : 'New job created (applications paused)'
         )
       }
       setIsModalOpen(false)
     } catch (err) {
-      showToast(err.message || 'Failed to publish requisition', 'error')
+      showToast(err.message || 'Failed to publish job', 'error')
     }
   }
 
@@ -185,56 +193,20 @@ export default function JobManagement() {
   const handleDeleteJobConfirm = async (job) => {
     const isDraft = job.status === 'DRAFT'
     const confirmMsg = isDraft
-      ? `Discard draft "${job.title || 'Untitled Requisition'}"? This cannot be undone.`
-      : `Delete requisition "${job.title}"? Associated candidates and evaluations will be removed.`
+      ? `Discard draft "${job.title || 'Untitled Job'}"? This cannot be undone.`
+      : `Delete job "${job.title}"? Associated candidates and evaluations will be removed.`
 
     if (window.confirm(confirmMsg)) {
       try {
         await deleteJob(job.id)
-        showToast(isDraft ? 'Draft discarded' : 'Requisition deleted')
+        showToast(isDraft ? 'Draft discarded' : 'Job deleted')
         if (editingJob && editingJob.id === job.id) {
           setIsModalOpen(false)
         }
       } catch (err) {
-        showToast(err.message || 'Failed to delete requisition', 'error')
+        showToast(err.message || 'Failed to delete job', 'error')
       }
     }
-  }
-
-  const handleAddSkill = (e) => {
-    if ((e.key === 'Enter' || e.key === ',') && skillInput.trim()) {
-      e.preventDefault()
-      const val = skillInput.trim().replace(',', '')
-      if (val && !formData.requiredSkills.includes(val)) {
-        setFormData({ ...formData, requiredSkills: [...formData.requiredSkills, val] })
-      }
-      setSkillInput('')
-    }
-  }
-
-  const handleRemoveSkill = (skillToRemove) => {
-    setFormData({
-      ...formData,
-      requiredSkills: formData.requiredSkills.filter((s) => s !== skillToRemove),
-    })
-  }
-
-  const handleAddPrefSkill = (e) => {
-    if ((e.key === 'Enter' || e.key === ',') && prefSkillInput.trim()) {
-      e.preventDefault()
-      const val = prefSkillInput.trim().replace(',', '')
-      if (val && !formData.preferredSkills.includes(val)) {
-        setFormData({ ...formData, preferredSkills: [...formData.preferredSkills, val] })
-      }
-      setPrefSkillInput('')
-    }
-  }
-
-  const handleRemovePrefSkill = (skillToRemove) => {
-    setFormData({
-      ...formData,
-      preferredSkills: formData.preferredSkills.filter((s) => s !== skillToRemove),
-    })
   }
 
   const handleViewCandidates = (jobId) => {
@@ -243,10 +215,11 @@ export default function JobManagement() {
   }
 
   // Count calculations
+  const getJobStatus = (job) => job.status || (job.isActive ? 'ACTIVE' : 'PAUSED')
   const totalCount = jobs.length
-  const activeCount = jobs.filter((j) => (j.status === 'ACTIVE' || (!j.status && j.isActive))).length
-  const pausedCount = jobs.filter((j) => (j.status === 'PAUSED' || (!j.status && !j.isActive))).length
-  const draftCount = jobs.filter((j) => j.status === 'DRAFT').length
+  const activeCount = jobs.filter((j) => getJobStatus(j) === 'ACTIVE').length
+  const pausedCount = jobs.filter((j) => getJobStatus(j) === 'PAUSED').length
+  const draftCount = jobs.filter((j) => getJobStatus(j) === 'DRAFT').length
 
   const filterTabs = [
     { key: 'all', label: 'All Roles', count: totalCount },
@@ -257,7 +230,7 @@ export default function JobManagement() {
 
   // Filtered jobs
   const filteredJobs = jobs.filter((job) => {
-    const jobStatus = job.status || (job.isActive ? 'ACTIVE' : 'PAUSED')
+    const jobStatus = getJobStatus(job)
     if (statusFilter !== 'all' && jobStatus !== statusFilter) return false
     if (!search) return true
     const q = search.toLowerCase()
@@ -305,7 +278,7 @@ export default function JobManagement() {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-on-surface tracking-tight">Job Requisition Management</h1>
+          <h1 className="text-2xl font-bold text-on-surface tracking-tight">Job Openings</h1>
           <p className="text-sm text-on-surface-variant mt-1">
             Configure job openings, save drafts, manage application intake, and view inbound candidate queues
           </p>
@@ -316,14 +289,14 @@ export default function JobManagement() {
           className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-primary text-white text-xs font-bold hover:opacity-95 transition-all flex items-center gap-1.5 shadow-sm self-start sm:self-auto"
         >
           <span className="material-symbols-outlined text-[18px]">add_circle</span>
-          Create New Requisition
+          Post a New Job
         </button>
       </div>
 
       {loading && jobs.length === 0 && (
         <div className="py-20 text-center space-y-2">
           <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs text-on-surface-variant">Loading requisitions from backend...</p>
+          <p className="text-xs text-on-surface-variant">Loading jobs...</p>
         </div>
       )}
 
@@ -369,7 +342,7 @@ export default function JobManagement() {
                 )}
                 <span>{tab.label}</span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                  className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
                     isSelected
                       ? 'bg-primary/10 text-primary'
                       : 'bg-surface-container text-secondary'
@@ -420,15 +393,15 @@ export default function JobManagement() {
           <div>
             <h3 className="text-sm font-bold text-on-surface">
               {statusFilter === 'DRAFT'
-                ? 'No draft requisitions found'
+                ? 'No draft jobs found'
                 : statusFilter === 'PAUSED'
-                ? 'No paused requisitions'
-                : 'No requisitions found'}
+                ? 'No paused jobs'
+                : 'No jobs found'}
             </h3>
             <p className="text-xs text-on-surface-variant max-w-sm mx-auto mt-1">
               {statusFilter === 'DRAFT'
-                ? 'When creating a requisition, choose "Save as Draft" to work on it before publishing.'
-                : 'Adjust your search filters or create a new job requisition to get started.'}
+                ? 'When creating a job, choose "Save as Draft" to work on it before publishing.'
+                : 'Adjust your search filters or create a new job posting to get started.'}
             </p>
           </div>
           <button
@@ -436,12 +409,12 @@ export default function JobManagement() {
             className="px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-semibold hover:opacity-95 shadow-sm inline-flex items-center gap-1 mt-2"
           >
             <span className="material-symbols-outlined text-[16px]">add</span>
-            Create Requisition
+            Create Job
           </button>
         </Card>
       )}
 
-      {/* Requisitions Grid */}
+      {/* Jobs Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {filteredJobs.map((job) => {
           const isDraft = job.status === 'DRAFT'
@@ -470,7 +443,7 @@ export default function JobManagement() {
                         className="text-base font-bold text-on-surface hover:text-primary transition-colors cursor-pointer tracking-tight"
                         onClick={() => (isDraft ? openEditModal(job) : handleViewCandidates(job.id))}
                       >
-                        {job.title || 'Untitled Requisition'}
+                        {job.title || 'Untitled Job'}
                       </h3>
                       {isDraft && (
                         <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold uppercase tracking-wider">
@@ -483,29 +456,27 @@ export default function JobManagement() {
                     </p>
                   </div>
 
-                  {/* Status Badge */}
+                  {/* Status Badge (Display Only) */}
                   {isDraft ? (
                     <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container text-secondary border border-outline-variant/80 flex items-center gap-1">
                       <span className="material-symbols-outlined text-[13px]">edit_note</span>
                       <span>Unpublished</span>
                     </span>
                   ) : (
-                    <button
-                      onClick={() => handleTogglePause(job)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-subtle ${
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1.5 ${
                         isActive
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                          : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200'
                       }`}
-                      title={isActive ? 'Click to pause applications' : 'Click to resume applications'}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          isActive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                          isActive ? 'bg-emerald-500' : 'bg-amber-500'
                         }`}
                       />
                       <span>{isActive ? 'Accepting Applications' : 'Applications Paused'}</span>
-                    </button>
+                    </span>
                   )}
                 </div>
 
@@ -517,24 +488,31 @@ export default function JobManagement() {
                   </span>
                   <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-container-low border border-outline-variant/50 text-[11px] font-medium">
                     <span className="material-symbols-outlined text-[14px]">payments</span>
-                    ₹{((job.minSalary || 0) / 1000).toFixed(0)}k–₹{((job.maxSalary || 0) / 1000).toFixed(0)}k
+                    {formatSalaryRange(job.minSalary, job.maxSalary)}
                   </span>
                   <span className="text-[11px] bg-blue-50 text-primary border border-blue-200/80 px-2 py-0.5 rounded-md font-bold">
-                    Preset: {MACRO_PRESETS[job.presetKey]?.name || 'Balanced'}
+                    Focus: {MACRO_PRESETS[job.presetKey]?.name || 'Balanced'}
                   </span>
                 </div>
 
-                {/* Required Skills */}
+                {/* Required Skills (capped at 4 chips) */}
                 <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                   {(job.requiredSkills || []).length > 0 ? (
-                    job.requiredSkills.map((sk) => (
-                      <span
-                        key={sk}
-                        className="px-2 py-0.5 rounded-md bg-surface-container-low text-[11px] font-medium text-secondary border border-outline-variant/40"
-                      >
-                        {sk}
-                      </span>
-                    ))
+                    <>
+                      {job.requiredSkills.slice(0, 4).map((sk) => (
+                        <span
+                          key={sk}
+                          className="px-2 py-0.5 rounded-md bg-surface-container-low text-[11px] font-medium text-secondary border border-outline-variant/40"
+                        >
+                          {sk}
+                        </span>
+                      ))}
+                      {job.requiredSkills.length > 4 && (
+                        <span className="px-2 py-0.5 rounded-md bg-surface-container text-[11px] font-semibold text-secondary">
+                          +{job.requiredSkills.length - 4} more
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <span className="text-[11px] text-outline italic">No skills specified yet</span>
                   )}
@@ -557,17 +535,9 @@ export default function JobManagement() {
               {!isDraft ? (
                 <div className="space-y-2">
                   {isPaused && (
-                    <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200/70 text-[11px] text-amber-900 flex items-center justify-between shadow-subtle">
-                      <div className="flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-[16px] text-amber-700">pause_circle</span>
-                        <span>Intake paused — candidates cannot submit resumes</span>
-                      </div>
-                      <button
-                        onClick={() => handleTogglePause(job)}
-                        className="font-bold underline hover:text-amber-950"
-                      >
-                        Resume
-                      </button>
+                    <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200/70 text-[11px] text-amber-900 flex items-center gap-1.5 shadow-subtle">
+                      <span className="material-symbols-outlined text-[16px] text-amber-700">pause_circle</span>
+                      <span>Intake paused — candidates cannot submit resumes</span>
                     </div>
                   )}
 
@@ -588,7 +558,7 @@ export default function JobManagement() {
                       <span className="text-lg font-bold text-purple-700 block leading-tight">
                         {job.inInterview || 0}
                       </span>
-                      <span className="text-[10px] text-purple-700 font-medium">In Interview</span>
+                      <span className="text-[10px] text-purple-700 font-medium">Interviewing</span>
                     </div>
                   </div>
                 </div>
@@ -607,17 +577,19 @@ export default function JobManagement() {
               {/* Action Footer */}
               <div className="flex items-center justify-between pt-2.5 border-t border-outline-variant/50">
                 <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => openEditModal(job)}
-                    className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-surface-container transition-colors"
-                    title={isDraft ? 'Continue editing draft' : 'Edit Requisition'}
-                  >
-                    <span className="material-symbols-outlined text-[18px]">edit</span>
-                  </button>
+                  {!isDraft && (
+                    <button
+                      onClick={() => openEditModal(job)}
+                      className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-surface-container transition-colors"
+                      title="Edit Job"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">edit</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => handleDeleteJobConfirm(job)}
                     className="p-1.5 rounded-lg text-secondary hover:text-error hover:bg-red-50 transition-colors"
-                    title={isDraft ? 'Discard Draft' : 'Delete Requisition'}
+                    title={isDraft ? 'Discard Draft' : 'Delete Job'}
                   >
                     <span className="material-symbols-outlined text-[18px]">delete</span>
                   </button>
@@ -631,7 +603,7 @@ export default function JobManagement() {
                         className="px-3 py-1.5 rounded-xl border border-outline-variant/80 hover:bg-surface-container text-xs font-semibold text-on-surface transition-colors flex items-center gap-1"
                       >
                         <span className="material-symbols-outlined text-[15px]">edit</span>
-                        <span>Resume Editing</span>
+                        <span>Continue Draft</span>
                       </button>
                       <button
                         onClick={() => handleQuickPublishDraft(job)}
@@ -650,7 +622,7 @@ export default function JobManagement() {
                             ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
                             : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
                         }`}
-                        title={isActive ? 'Pause intake' : 'Resume intake'}
+                        title={isActive ? 'Pause applications' : 'Resume applications'}
                       >
                         <span className="material-symbols-outlined text-[16px]">
                           {isActive ? 'pause_circle' : 'play_circle'}
@@ -674,323 +646,16 @@ export default function JobManagement() {
         })}
       </div>
 
-      {/* Create / Edit Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-on-surface/40 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-surface-container-lowest rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant space-y-5 my-8">
-            <div className="flex items-center justify-between pb-3 border-b border-outline-variant">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-bold text-on-surface">
-                    {editingJob
-                      ? editingJob.status === 'DRAFT'
-                        ? 'Edit Requisition Draft'
-                        : 'Edit Requisition'
-                      : 'Create New Requisition'}
-                  </h2>
-                  {editingJob?.status === 'DRAFT' && (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                      Draft
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-on-surface-variant mt-0.5">
-                  Save as draft to finish later, or publish immediately to start screening candidates
-                </p>
-              </div>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-secondary hover:bg-surface-container"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-
-            <form onSubmit={handlePublishJob} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <label className="font-semibold text-on-surface">Requisition Title *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.title}
-                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                    placeholder="e.g. Senior Distributed Systems Engineer"
-                    className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/30"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="font-semibold text-on-surface">Department</label>
-                  <input
-                    type="text"
-                    value={formData.department}
-                    onChange={(e) => setFormData({ ...formData, department: e.target.value })}
-                    placeholder="e.g. Core Infrastructure"
-                    className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/30"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="space-y-1">
-                  <label className="font-semibold text-on-surface">Location</label>
-                  <input
-                    type="text"
-                    value={formData.location}
-                    onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                    placeholder="e.g. San Francisco, CA or Remote"
-                    className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="font-semibold text-on-surface">Work Mode</label>
-                  <select
-                    value={formData.workMode}
-                    onChange={(e) => setFormData({ ...formData, workMode: e.target.value })}
-                    className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface"
-                  >
-                    <option value="Remote">Remote</option>
-                    <option value="Hybrid">Hybrid</option>
-                    <option value="Onsite">Onsite</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="font-semibold text-on-surface">Employment Type</label>
-                  <select
-                    value={formData.employmentType}
-                    onChange={(e) => setFormData({ ...formData, employmentType: e.target.value })}
-                    className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface"
-                  >
-                    <option value="Full-time">Full-time</option>
-                    <option value="Part-time">Part-time</option>
-                    <option value="Contract">Contract</option>
-                    <option value="Internship">Internship</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <div className="space-y-1">
-                  <label className="font-semibold text-on-surface">Min Exp (Yrs)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="30"
-                    value={formData.minExperience}
-                    onChange={(e) => setFormData({ ...formData, minExperience: parseInt(e.target.value) || 0 })}
-                    className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="font-semibold text-on-surface">Max Exp (Yrs)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="30"
-                    value={formData.maxExperience}
-                    onChange={(e) => setFormData({ ...formData, maxExperience: parseInt(e.target.value) || 0 })}
-                    className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="font-semibold text-on-surface">Min Salary (₹)</label>
-                  <input
-                    type="number"
-                    step="5000"
-                    value={formData.minSalary}
-                    onChange={(e) => setFormData({ ...formData, minSalary: parseInt(e.target.value) || 0 })}
-                    className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="font-semibold text-on-surface">Max Salary (₹)</label>
-                  <input
-                    type="number"
-                    step="5000"
-                    value={formData.maxSalary}
-                    onChange={(e) => setFormData({ ...formData, maxSalary: parseInt(e.target.value) || 0 })}
-                    className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface"
-                  />
-                </div>
-              </div>
-
-              {/* Scoring Preset (DD03) */}
-              <div className="space-y-1 bg-surface-container-low p-3 rounded-xl border border-outline-variant">
-                <label className="font-bold text-on-surface flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-primary text-[16px]">tune</span>
-                  Default Scoring Engine Preset (DD03)
-                </label>
-                <select
-                  value={formData.presetKey}
-                  onChange={(e) => setFormData({ ...formData, presetKey: e.target.value })}
-                  className="w-full bg-surface-container-lowest border border-outline-variant rounded-lg p-2 text-on-surface mt-1"
-                >
-                  {Object.values(MACRO_PRESETS).map((preset) => (
-                    <option key={preset.key} value={preset.key}>
-                      {preset.name} — {preset.description}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Required Skills Chips */}
-              <div className="space-y-1.5">
-                <label className="font-semibold text-on-surface">
-                  Required Mandatory Skills (Type & press Enter)
-                </label>
-                <div className="flex flex-wrap items-center gap-1.5 p-2 bg-surface-container-low border border-outline-variant rounded-lg min-h-[42px]">
-                  {formData.requiredSkills.map((sk) => (
-                    <span
-                      key={sk}
-                      className="px-2 py-1 rounded bg-primary-container text-on-primary text-[11px] font-semibold flex items-center gap-1"
-                    >
-                      {sk}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveSkill(sk)}
-                        className="hover:text-error"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                  <input
-                    type="text"
-                    value={skillInput}
-                    onChange={(e) => setSkillInput(e.target.value)}
-                    onKeyDown={handleAddSkill}
-                    placeholder={formData.requiredSkills.length === 0 ? 'Type skill and press Enter...' : ''}
-                    className="flex-1 bg-transparent border-none text-xs focus:outline-none min-w-[120px]"
-                  />
-                </div>
-              </div>
-
-              {/* Preferred Skills Chips */}
-              <div className="space-y-1.5">
-                <label className="font-semibold text-on-surface">
-                  Preferred / Nice-to-Have Skills
-                </label>
-                <div className="flex flex-wrap items-center gap-1.5 p-2 bg-surface-container-low border border-outline-variant rounded-lg min-h-[42px]">
-                  {formData.preferredSkills.map((sk) => (
-                    <span
-                      key={sk}
-                      className="px-2 py-1 rounded bg-surface-container text-secondary text-[11px] font-medium flex items-center gap-1"
-                    >
-                      {sk}
-                      <button
-                        type="button"
-                        onClick={() => handleRemovePrefSkill(sk)}
-                        className="hover:text-error"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                  <input
-                    type="text"
-                    value={prefSkillInput}
-                    onChange={(e) => setPrefSkillInput(e.target.value)}
-                    onKeyDown={handleAddPrefSkill}
-                    placeholder="Type preferred skill and press Enter..."
-                    className="flex-1 bg-transparent border-none text-xs focus:outline-none min-w-[120px]"
-                  />
-                </div>
-              </div>
-
-              {/* Description */}
-              <div className="space-y-1">
-                <label className="font-semibold text-on-surface">Job Description & Responsibilities</label>
-                <textarea
-                  rows="3"
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  placeholder="Outline key expectations, scope, and technical responsibilities..."
-                  className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2 text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/30"
-                />
-              </div>
-
-              {/* Application Intake Status Toggle */}
-              <div className="flex items-center justify-between p-3.5 rounded-xl bg-surface-container-low border border-outline-variant">
-                <div>
-                  <span className="text-xs font-bold text-on-surface block">Application Intake</span>
-                  <span className="text-[11px] text-on-surface-variant">
-                    {formData.isActive
-                      ? 'Accepting new applicant submissions upon publishing'
-                      : 'Intake paused — candidates cannot submit applications'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setFormData({ ...formData, isActive: !formData.isActive })}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm ${
-                    formData.isActive
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[16px]">
-                    {formData.isActive ? 'pause_circle' : 'play_circle'}
-                  </span>
-                  <span>{formData.isActive ? 'Pause Applications' : 'Accept Applications'}</span>
-                </button>
-              </div>
-
-              {/* Form Actions */}
-              <div className="flex items-center justify-between pt-3 border-t border-outline-variant">
-                {editingJob?.status === 'DRAFT' ? (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteJobConfirm(editingJob)}
-                    className="px-3 py-2 rounded-lg text-error hover:bg-error-container/30 text-xs font-semibold flex items-center gap-1"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">delete</span>
-                    <span>Discard Draft</span>
-                  </button>
-                ) : (
-                  <div />
-                )}
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 rounded-lg border border-outline-variant text-secondary hover:bg-surface-container font-semibold"
-                  >
-                    Cancel
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSaveDraft}
-                    className="px-4 py-2 rounded-lg bg-surface-container text-on-surface border border-outline-variant font-semibold hover:bg-surface-container-high transition-colors flex items-center gap-1.5 shadow-sm"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">save</span>
-                    <span>Save as Draft</span>
-                  </button>
-
-                  <button
-                    type="submit"
-                    className="px-5 py-2 rounded-lg bg-primary text-on-primary font-semibold hover:opacity-95 shadow-sm flex items-center gap-1.5"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">
-                      {editingJob && editingJob.status !== 'DRAFT' ? 'check' : 'publish'}
-                    </span>
-                    <span>
-                      {editingJob && editingJob.status !== 'DRAFT' ? 'Save Changes' : 'Publish Requisition'}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <JobEditorModal
+        isOpen={isModalOpen}
+        editingJob={editingJob}
+        formData={formData}
+        setFormData={setFormData}
+        onClose={() => setIsModalOpen(false)}
+        onPublish={handlePublishJob}
+        onSaveDraft={handleSaveDraft}
+        onDeleteDraft={handleDeleteJobConfirm}
+      />
     </div>
   )
 }

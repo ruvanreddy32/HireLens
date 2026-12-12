@@ -1,36 +1,31 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit'
 import { api } from '../../services/api'
-import { MACRO_PRESETS } from '../../constants/macroPresets'
-import { computeCompositeScore, getMatchTier } from '../../utils/scoring'
+import { getMatchTier } from '../../utils/scoring'
+import { toBackendStatus, toUIStatus } from '../../utils/applicationStatus'
+import { logoutUser, clearAuth } from './authSlice'
 
-// Helper to map UI status to Backend status enum
-export function toBackendStatus(status) {
-  if (!status) return 'APPLIED'
-  const s = status.toUpperCase()
-  if (s.includes('SHORT')) return 'SHORTLISTED'
-  if (s.includes('REVIEW') || s.includes('INTERVIEW')) return 'REVIEWING'
-  if (s.includes('REJECT')) return 'REJECTED'
-  return 'APPLIED'
+export { toBackendStatus, toUIStatus }
+
+function editorRankingConfig(values) {
+  if (!values.presetKey || values.presetKey === 'custom') return values.rankingConfig
+  return { preset: values.presetKey }
 }
 
-export function toUIStatus(backendStatus) {
-  switch (backendStatus) {
-    case 'SHORTLISTED':
-      return 'Shortlisted'
-    case 'REVIEWING':
-      return 'Under Review'
-    case 'REJECTED':
-      return 'Rejected'
-    case 'APPLIED':
-    default:
-      return 'Applied'
-  }
-}
+export const refreshJobRanking = createAsyncThunk(
+  'recruiter/refreshJobRanking',
+  async (jobId, { rejectWithValue }) => {
+    try {
+      return await api.getJobRanking(jobId)
+    } catch (error) {
+      return rejectWithValue(error.message || 'Failed to load candidate ranking')
+    }
+  },
+)
 
 // Async Thunks
 export const fetchRecruiterData = createAsyncThunk(
   'recruiter/fetchRecruiterData',
-  async (force, { rejectWithValue }) => {
+  async (force, { rejectWithValue, dispatch }) => {
     try {
       const rawJobs = await api.getRecruiterJobs()
       const allCandidates = []
@@ -39,7 +34,10 @@ export const fetchRecruiterData = createAsyncThunk(
       const enrichedJobs = await Promise.all(
         rawJobs.map(async (job) => {
           try {
-            const apps = await api.getJobApplications(job.id)
+            const [apps] = await Promise.all([
+              api.getJobApplications(job.id),
+              dispatch(refreshJobRanking(job.id)),
+            ])
 
             // Normalize each application
             const jobCandidates = apps.map((app) => {
@@ -58,12 +56,12 @@ export const fetchRecruiterData = createAsyncThunk(
               const missingSkills = evalAudit.missing_required || parsed.missingSkills || []
               const expYears = parsed.total_experience_months
                 ? Math.round((parsed.total_experience_months / 12) * 10) / 10
-                : (parsed.yearsExp || job.minExperience || 0)
+                : (typeof parsed.yearsExp === 'number' ? parsed.yearsExp : 0)
 
               const topRole = parsed.experience_entries?.[0]
               const companyName = topRole?.company
                 ? topRole.company.split('\n')[0].split(',')[0].trim()
-                : (parsed.company || 'Direct Applicant')
+                : (parsed.company || 'Not specified')
 
               const links = parsed.metadata?.links || {}
 
@@ -77,15 +75,17 @@ export const fetchRecruiterData = createAsyncThunk(
                 backendStatus: app.status,
                 initials,
                 avatarColor: parsed.avatarColor || 'bg-blue-100 text-blue-700',
-                role: topRole?.title || parsed.role || 'Software Engineer',
+                role: topRole?.title || parsed.role || 'Applicant',
                 company: companyName,
                 yearsExp: expYears,
-                location: parsed.location || job.location || 'Remote',
+                location: parsed.location || 'Not specified',
                 phone: parsed.phone || '',
                 portfolioUrl: parsed.portfolioUrl || null,
-                githubUrl: links.github || parsed.githubUrl || null,
+                githubUrl: links.github || parsed.githubUrl || app.applicant?.githubProfile?.profile_url || parsed.github_telemetry?.profile_url || null,
                 linkedinUrl: links.linkedin || parsed.linkedinUrl || null,
-                isBookmarked: Array.isArray(app.bookmarks) && app.bookmarks.length > 0,
+                githubProfile: app.applicant?.githubProfile || parsed.github_telemetry || null,
+                github_telemetry: parsed.github_telemetry || app.applicant?.githubProfile || null,
+                parsedInfo: parsed,
                 isSelected: false,
                 pillarScores: {
                   skills: Math.round(typeof app.skillsScore === 'number' ? app.skillsScore : (parsed.evaluation?.pillar_scores?.skills ?? 0)),
@@ -97,47 +97,63 @@ export const fetchRecruiterData = createAsyncThunk(
                   const powPillar = parsed.evaluation?.pillar_details?.proof_of_work || {}
                   const sub = powPillar.sub_scores || {}
                   const evidence = powPillar.evidence || {}
+                  const ghVerification = evidence.github_verification || null
+                  const ghTelemetry = parsed.github_telemetry || app.applicant?.githubProfile || null
 
                   const verifiedLinks = []
-                  if (links.github) verifiedLinks.push({ label: 'GitHub Repository', url: links.github })
+                  if (ghTelemetry?.profile_url) {
+                    verifiedLinks.push({
+                      label: `Verified GitHub (@${ghTelemetry.github_username})`,
+                      url: ghTelemetry.profile_url,
+                      verified: true,
+                    })
+                  } else if (links.github) {
+                    verifiedLinks.push({ label: 'GitHub Repository', url: links.github })
+                  }
                   if (links.linkedin) verifiedLinks.push({ label: 'LinkedIn Profile', url: links.linkedin })
                   if (parsed.portfolioUrl) verifiedLinks.push({ label: 'Portfolio / Personal Website', url: parsed.portfolioUrl })
                   if (Array.isArray(evidence.live_demos)) {
                     evidence.live_demos.forEach((d) => {
-                      const url = typeof d === 'string' ? d : d.url
-                      const label = typeof d === 'string' ? d : (d.label || d.url)
+                      const url = typeof d === 'string' ? d : d?.url
+                      const label = typeof d === 'string' ? d : (d?.label || d?.url || '')
                       if (url) verifiedLinks.push({ label: `Live Demo: ${label}`, url })
                     })
                   }
                   if (Array.isArray(evidence.project_repos)) {
                     evidence.project_repos.forEach((r) => {
-                      const url = typeof r === 'string' ? r : r.url
-                      const label = typeof r === 'string' ? r : (r.label || r.url)
-                      if (url) verifiedLinks.push({ label: `Project Repo: ${label}`, url })
+                      const url = typeof r === 'string' ? r : r?.url
+                      const label = typeof r === 'string' ? r : (r?.label || r?.url || '')
+                      const isVerified = Boolean(
+                        label &&
+                        ghVerification?.verified_projects?.some(
+                          (vp) => typeof vp === 'string' && vp.toLowerCase().includes(label.toLowerCase())
+                        )
+                      )
+                      if (url) verifiedLinks.push({ label: `Project Repo: ${label}`, url, isVerified })
                     })
                   }
 
                   return {
-                    codeRepos: Math.round(typeof sub.code_repos === 'number' ? sub.code_repos : (links.github ? 85 : 0)),
-                    liveDeployments: Math.round(typeof sub.live_deployments === 'number' ? sub.live_deployments : (evidence.live_demos?.length ? 80 : 0)),
-                    problemSolving: Math.round(typeof sub.problem_solving === 'number' ? sub.problem_solving : (evidence.competitive_profiles?.length ? 80 : 0)),
-                    hackathons: Math.round(typeof sub.hackathons === 'number' ? sub.hackathons : (evidence.hackathons_detected?.length ? 80 : 0)),
+                    codeRepos: Math.round(typeof sub.code_repos === 'number' ? sub.code_repos : 0),
+                    liveDeployments: Math.round(typeof sub.live_deployments === 'number' ? sub.live_deployments : 0),
+                    problemSolving: Math.round(typeof sub.problem_solving === 'number' ? sub.problem_solving : 0),
+                    hackathons: Math.round(typeof sub.hackathons === 'number' ? sub.hackathons : 0),
                     verifiedLinks,
+                    githubVerification: ghVerification,
+                    githubTelemetry: ghTelemetry,
                   }
                 })(),
                 matchedSkills,
                 missingSkills,
-                bonusSkills: parsed.bonusSkills || job.preferredSkills || [],
+                bonusSkills: evalAudit.matched_preferred || parsed.bonusSkills || [],
                 experienceHistory: parsed.experience_entries || parsed.experienceHistory || [],
                 education: Array.isArray(parsed.education) && parsed.education[0]
                   ? `${parsed.education[0].degree || 'Degree'} from ${parsed.education[0].institution || 'University'}`
-                  : (parsed.education || job.education || 'Degree in related field'),
-                isKnockedOut: Boolean(app.isKnockedOut),
-                knockoutReasons: app.knockedOutReasons || [],
+                  : (typeof parsed.education === 'string' && parsed.education ? parsed.education : 'Not specified'),
                 aiSummary: parsed.aiSummary || {
                   whatHappened: evalSummary.recommendation || `Evaluated for ${job.title} based on submitted resume.`,
-                  why: evalSummary.top_strengths?.join('. ') || `Algorithmic parsing matched candidate background against ${job.title} prerequisites.`,
-                  whatItMeans: evalSummary.potential_risks?.join('. ') || `Review candidate's verified proof-of-work signals for confirmation.`,
+                  why: evalSummary.top_strengths?.join('. ') || `Resume matched candidate experience and skills against ${job.title} requirements.`,
+                  whatItMeans: evalSummary.potential_risks?.join('. ') || `Review candidate's projects and verified links to confirm fit.`,
                   suggestedQuestions: [
                     `Walk us through the architecture of your most impactful project.`,
                   ],
@@ -148,9 +164,12 @@ export const fetchRecruiterData = createAsyncThunk(
 
             allCandidates.push(...jobCandidates)
 
-            const shortlisted = apps.filter((a) => a.status === 'SHORTLISTED').length
-            const inInterview = apps.filter((a) => a.status === 'REVIEWING').length
-            const underReview = apps.filter((a) => a.status === 'APPLIED').length
+            const activeApps = apps.filter((a) => a.status !== 'WITHDRAWN')
+            const applied = activeApps.filter((a) => a.status === 'APPLIED' || a.status === 'PROCESSING').length
+            const underReview = activeApps.filter((a) => a.status === 'REVIEWING').length
+            const shortlisted = activeApps.filter((a) => a.status === 'SHORTLISTED').length
+            const inInterview = activeApps.filter((a) => a.status === 'INTERVIEWING').length
+            const rejected = activeApps.filter((a) => a.status === 'REJECTED').length
 
             const jobStatus = job.status || (job.isActive ? 'ACTIVE' : 'PAUSED')
             return {
@@ -158,11 +177,13 @@ export const fetchRecruiterData = createAsyncThunk(
               department: job.department || 'Engineering',
               status: jobStatus,
               isActive: jobStatus === 'ACTIVE',
-              applicantsTotal: apps.length,
+              applicantsTotal: activeApps.length,
+              applied,
+              underReview,
               shortlisted,
               inInterview,
-              underReview,
-              presetKey: 'balanced',
+              rejected,
+              presetKey: job.rankingConfig?.preset || 'balanced',
             }
           } catch {
             const jobStatus = job.status || (job.isActive ? 'ACTIVE' : 'PAUSED')
@@ -172,10 +193,12 @@ export const fetchRecruiterData = createAsyncThunk(
               status: jobStatus,
               isActive: jobStatus === 'ACTIVE',
               applicantsTotal: 0,
+              applied: 0,
+              underReview: 0,
               shortlisted: 0,
               inInterview: 0,
-              underReview: 0,
-              presetKey: 'balanced',
+              rejected: 0,
+              presetKey: job.rankingConfig?.preset || 'balanced',
             }
           }
         })
@@ -215,6 +238,7 @@ export const createJobBackend = createAsyncThunk(
         preferredSkills: jobData.preferredSkills || [],
         minSalary: jobData.minSalary ? parseInt(jobData.minSalary) : undefined,
         maxSalary: jobData.maxSalary ? parseInt(jobData.maxSalary) : undefined,
+        rankingConfig: editorRankingConfig(jobData),
         status: targetStatus,
         isActive: targetStatus === 'ACTIVE',
       }
@@ -226,10 +250,12 @@ export const createJobBackend = createAsyncThunk(
         status: finalStatus,
         isActive: finalStatus === 'ACTIVE',
         applicantsTotal: 0,
+        applied: 0,
         shortlisted: 0,
         inInterview: 0,
         underReview: 0,
-        presetKey: jobData.presetKey || 'balanced',
+        rejected: 0,
+        presetKey: created.rankingConfig?.preset || 'balanced',
       }
     } catch (err) {
       return rejectWithValue(err.message || 'Failed to create job')
@@ -239,9 +265,11 @@ export const createJobBackend = createAsyncThunk(
 
 export const updateJobBackend = createAsyncThunk(
   'recruiter/updateJobBackend',
-  async ({ jobId, updates }, { rejectWithValue }) => {
+  async ({ jobId, updates }, { rejectWithValue, dispatch }) => {
     try {
       const payload = {}
+      const config = editorRankingConfig(updates)
+      if (config) payload.rankingConfig = config
       if (updates.title !== undefined) payload.title = updates.title
       if (updates.description !== undefined) payload.description = updates.description
       if (updates.location !== undefined) payload.location = updates.location
@@ -264,7 +292,8 @@ export const updateJobBackend = createAsyncThunk(
       }
 
       const updated = await api.updateJob(jobId, payload)
-      return { jobId, updated }
+      const ranking = config ? await dispatch(refreshJobRanking(jobId)) : null
+      return { jobId, updated, rankingError: ranking?.error ? ranking.payload : null }
     } catch (err) {
       return rejectWithValue(err.message || 'Failed to update job')
     }
@@ -285,11 +314,12 @@ export const deleteJobBackend = createAsyncThunk(
 
 export const changeApplicationStatusBackend = createAsyncThunk(
   'recruiter/changeApplicationStatusBackend',
-  async ({ jobId, applicationId, status }, { rejectWithValue }) => {
+  async ({ jobId, applicationId, status }, { rejectWithValue, dispatch }) => {
     try {
       const backendStatus = toBackendStatus(status)
       await api.changeApplicationStatus(jobId, applicationId, backendStatus)
-      return { applicationId, status: toUIStatus(backendStatus) }
+      dispatch(refreshJobRanking(jobId))
+      return { applicationId, status: toUIStatus(backendStatus), backendStatus }
     } catch (err) {
       return rejectWithValue(err.message || 'Failed to update candidate status')
     }
@@ -298,18 +328,18 @@ export const changeApplicationStatusBackend = createAsyncThunk(
 
 const initialState = {
   jobs: [],
+  rankings: {},
+  rankingErrors: {},
+  rankingRequests: {},
   candidates: [],
   selectedJobId: null,
   loading: false,
   error: null,
 
   // Macro scoring preset & weights (DD03)
-  activePresetKey: 'balanced',
-  customWeights: { skills: 35, experience: 30, projects: 20, proof_of_work: 15 },
 
   // Filters
   searchTerm: '',
-  filterKnockouts: 'all',
   filterScoreTier: 'all',
   filterStatus: 'all',
 
@@ -327,9 +357,6 @@ export const recruiterSlice = createSlice({
     setSearchTerm: (state, action) => {
       state.searchTerm = action.payload
     },
-    setFilterKnockouts: (state, action) => {
-      state.filterKnockouts = action.payload
-    },
     setFilterScoreTier: (state, action) => {
       state.filterScoreTier = action.payload
     },
@@ -337,29 +364,8 @@ export const recruiterSlice = createSlice({
       state.filterStatus = action.payload
     },
 
-    setActivePreset: (state, action) => {
-      const presetKey = action.payload
-      if (MACRO_PRESETS[presetKey]) {
-        state.activePresetKey = presetKey
-        state.customWeights = { ...MACRO_PRESETS[presetKey].weights }
-      }
-    },
-
-    setCustomWeights: (state, action) => {
-      state.activePresetKey = 'custom'
-      state.customWeights = { ...action.payload }
-    },
-
-    toggleBookmark: (state, action) => {
-      const candidateId = action.payload
-      const candidate = state.candidates.find((c) => c.id === candidateId)
-      if (candidate) {
-        candidate.isBookmarked = !candidate.isBookmarked
-      }
-    },
-
     addCandidateNote: (state, action) => {
-      const { candidateId, noteText, author = 'Alex Morgan' } = action.payload
+      const { candidateId, noteText, author = 'Recruiter' } = action.payload
       const candidate = state.candidates.find((c) => c.id === candidateId)
       if (candidate) {
         const newNote = {
@@ -408,6 +414,23 @@ export const recruiterSlice = createSlice({
   },
 
   extraReducers: (builder) => {
+    builder.addCase(refreshJobRanking.pending, (state, action) => {
+      state.rankingRequests[action.meta.arg] = action.meta.requestId
+    })
+    builder.addCase(refreshJobRanking.fulfilled, (state, action) => {
+      const jobId = action.meta.arg
+      if (state.rankingRequests[jobId] !== action.meta.requestId) return
+      state.rankings[jobId] = action.payload
+      delete state.rankingErrors[jobId]
+      delete state.rankingRequests[jobId]
+    })
+    builder.addCase(refreshJobRanking.rejected, (state, action) => {
+      const jobId = action.meta.arg
+      if (state.rankingRequests[jobId] !== action.meta.requestId) return
+      state.rankingErrors[jobId] = action.payload || 'Failed to load candidate ranking'
+      delete state.rankingRequests[jobId]
+    })
+
     // fetchRecruiterData
     builder.addCase(fetchRecruiterData.pending, (state) => {
       state.loading = true
@@ -443,6 +466,7 @@ export const recruiterSlice = createSlice({
         state.jobs[index] = {
           ...state.jobs[index],
           ...updated,
+          presetKey: updated.rankingConfig?.preset ?? state.jobs[index].presetKey,
           isActive,
           status: nextStatus,
         }
@@ -452,6 +476,9 @@ export const recruiterSlice = createSlice({
     // deleteJobBackend
     builder.addCase(deleteJobBackend.fulfilled, (state, action) => {
       const jobId = action.payload
+      delete state.rankings[jobId]
+      delete state.rankingErrors[jobId]
+      delete state.rankingRequests[jobId]
       state.jobs = state.jobs.filter((j) => j.id !== jobId)
       state.candidates = state.candidates.filter((c) => c.jobId !== jobId)
       if (state.selectedJobId === jobId) {
@@ -461,24 +488,38 @@ export const recruiterSlice = createSlice({
 
     // changeApplicationStatusBackend
     builder.addCase(changeApplicationStatusBackend.fulfilled, (state, action) => {
-      const { applicationId, status } = action.payload
+      const { applicationId, status, backendStatus } = action.payload
       const candidate = state.candidates.find((c) => c.id === applicationId)
       if (candidate) {
         candidate.status = status
+        candidate.backendStatus = backendStatus
+        const job = state.jobs.find((j) => j.id === candidate.jobId)
+        if (job) {
+          const jobApps = state.candidates.filter((c) => c.jobId === job.id)
+          job.applied = jobApps.filter((c) => c.status === 'Applied' || c.status === 'Evaluating').length
+          job.underReview = jobApps.filter((c) => c.status === 'Under Review').length
+          job.shortlisted = jobApps.filter((c) => c.status === 'Shortlisted').length
+          job.inInterview = jobApps.filter((c) => c.status === 'Interviewing').length
+          job.rejected = jobApps.filter((c) => c.status === 'Rejected').length
+        }
       }
+      state.error = null
     })
+    builder.addCase(changeApplicationStatusBackend.rejected, (state, action) => {
+      state.error = action.payload || 'Failed to update candidate status'
+    })
+
+    // Clear recruiter cache on logout
+    builder.addCase(logoutUser.pending, () => initialState)
+    builder.addCase(clearAuth, () => initialState)
   },
 })
 
 export const {
   setSelectedJobId,
   setSearchTerm,
-  setFilterKnockouts,
   setFilterScoreTier,
   setFilterStatus,
-  setActivePreset,
-  setCustomWeights,
-  toggleBookmark,
   addCandidateNote,
   toggleCandidateSelection,
   selectAllCandidates,
@@ -487,93 +528,46 @@ export const {
 } = recruiterSlice.actions
 
 // Selectors
-export const selectEffectiveWeights = (state) => {
-  const { activePresetKey, customWeights } = state.recruiter
-  if (activePresetKey === 'custom') return customWeights
-  return MACRO_PRESETS[activePresetKey]?.weights || customWeights
-}
-
-export const selectCandidateCompositeScore = (state, candidate) => {
-  const weights = selectEffectiveWeights(state)
-  return computeCompositeScore(candidate.pillarScores, weights)
-}
-
-export const selectCandidateTier = (state, candidate) => {
-  const score = selectCandidateCompositeScore(state, candidate)
-  return getMatchTier(score)
+export function withJobRanking(candidate, row) {
+  const closed = ['REJECTED', 'WITHDRAWN'].includes(candidate.backendStatus)
+  return {
+    ...candidate,
+    rank: closed ? null : row?.rank ?? null,
+    overallScore: row?.matchScore ?? null,
+    evaluationStatus: row?.evaluationStatus ?? (candidate.backendStatus === 'PROCESSING' ? 'pending' : 'unscored'),
+    failedSections: row?.failedSections ?? [],
+    tierCode: row?.tier ?? null,
+    tierInfo: getMatchTier(row?.tier),
+    aiSummary: {
+      ...candidate.aiSummary,
+      whatHappened: row?.recommendation ?? 'A ranked evaluation is unavailable.',
+    },
+  }
 }
 
 export const selectRankedCandidates = (state, targetJobId = null) => {
   const recruiter = state.recruiter
-  const jobId = targetJobId || recruiter.selectedJobId
-  const weights = selectEffectiveWeights(state)
-
-  let list = recruiter.candidates
-  if (jobId && jobId !== 'all') {
-    list = list.filter((c) => c.jobId === jobId)
-  }
-
-  // Knockouts filter
-  if (recruiter.filterKnockouts === 'eligible_only') {
-    list = list.filter((c) => !c.isKnockedOut)
-  } else if (recruiter.filterKnockouts === 'knockouts_only') {
-    list = list.filter((c) => c.isKnockedOut)
-  }
-
-  // Status filter
-  if (recruiter.filterStatus !== 'all') {
-    list = list.filter((c) => c.status === recruiter.filterStatus)
-  }
-
-  // Compute score & tier
-  const scoredList = list.map((candidate) => {
-    const overallScore = computeCompositeScore(candidate.pillarScores, weights)
-    const tierInfo = getMatchTier(overallScore)
-    return {
-      ...candidate,
-      overallScore,
-      tierInfo,
+  const selected = targetJobId || recruiter.selectedJobId
+  const jobs = !selected || selected === 'all' ? recruiter.jobs : recruiter.jobs.filter((job) => job.id === selected)
+  return jobs.flatMap((job) => {
+    const candidates = new Map(recruiter.candidates.filter((candidate) => candidate.jobId === job.id)
+      .map((candidate) => [candidate.id, candidate]))
+    const ordered = []
+    for (const row of recruiter.rankings[job.id]?.candidates ?? []) {
+      const candidate = candidates.get(row.applicationId)
+      if (!candidate) continue
+      ordered.push(withJobRanking(candidate, row))
+      candidates.delete(row.applicationId)
     }
+    ordered.push(...Array.from(candidates.values(), (candidate) => withJobRanking(candidate)))
+    return ordered.filter((candidate) => {
+      if (recruiter.filterStatus !== 'all' && candidate.status !== recruiter.filterStatus) return false
+      if (recruiter.filterScoreTier !== 'all' && candidate.tierCode !== recruiter.filterScoreTier) return false
+      const query = recruiter.searchTerm.toLowerCase()
+      return !query || [candidate.name, candidate.role, candidate.company, ...candidate.matchedSkills]
+        .some((value) => value.toLowerCase().includes(query))
+    })
   })
-
-  // Tier filter
-  let filtered = scoredList
-  if (recruiter.filterScoreTier !== 'all') {
-    if (recruiter.filterScoreTier === 'exceptional') {
-      filtered = filtered.filter((c) => c.overallScore >= 85)
-    } else if (recruiter.filterScoreTier === 'strong') {
-      filtered = filtered.filter((c) => c.overallScore >= 70 && c.overallScore < 85)
-    } else if (recruiter.filterScoreTier === 'moderate') {
-      filtered = filtered.filter((c) => c.overallScore >= 55 && c.overallScore < 70)
-    } else if (recruiter.filterScoreTier === 'marginal') {
-      filtered = filtered.filter((c) => c.overallScore < 55)
-    }
-  }
-
-  // Search filter
-  if (recruiter.searchTerm) {
-    const q = recruiter.searchTerm.toLowerCase()
-    filtered = filtered.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.role.toLowerCase().includes(q) ||
-        c.company.toLowerCase().includes(q) ||
-        (c.matchedSkills && c.matchedSkills.some((s) => s.toLowerCase().includes(q)))
-    )
-  }
-
-  // Sort descending by overallScore (eligible first)
-  filtered.sort((a, b) => {
-    if (a.isKnockedOut !== b.isKnockedOut) {
-      return a.isKnockedOut ? 1 : -1
-    }
-    return b.overallScore - a.overallScore
-  })
-
-  return filtered.map((c, index) => ({
-    ...c,
-    rank: index + 1,
-  }))
 }
 
 export default recruiterSlice.reducer

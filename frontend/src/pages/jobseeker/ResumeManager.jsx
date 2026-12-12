@@ -3,17 +3,26 @@ import { Link } from 'react-router-dom'
 import { useUIStore } from '../../store/uiStore'
 import { useJobSeekerStore } from '../../store/jobSeekerStore'
 import Card from '../../components/ui/Card'
+import ResumePdfButton from '../../components/ui/ResumePdfButton'
 import { api } from '../../services/api'
+
+function formatFileSize(size) {
+  if (!size) return 'PDF'
+  if (typeof size === 'string') return size
+  const kb = Math.max(1, Math.round(Number(size) / 1024))
+  return kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`
+}
 
 export default function ResumeManager() {
   const { setPageTitle } = useUIStore()
   const {
     resumes,
     applications,
+    loading,
     maxResumes,
-    addResume,
     deleteResume,
     setPrimaryResume,
+    setError,
     error,
     successMessage,
     clearError,
@@ -31,8 +40,6 @@ export default function ResumeManager() {
   const [formData, setFormData] = useState({
     title: '',
     targetRole: '',
-    specialization: '',
-    skillsInput: '',
     isPrimary: false,
   })
 
@@ -42,6 +49,19 @@ export default function ResumeManager() {
     setPageTitle('Resume Management')
     fetchData()
   }, [setPageTitle, fetchData])
+
+  // Auto-poll while any uploaded resume is still parsing
+  const hasProcessingResumes = resumes.some(
+    (r) => (r.parseStatus || '').toUpperCase() === 'PROCESSING'
+  )
+
+  useEffect(() => {
+    if (!hasProcessingResumes) return
+    const timer = setInterval(() => {
+      fetchData(true)
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [hasProcessingResumes, fetchData])
 
   // Clear toast notifications after 5 seconds
   useEffect(() => {
@@ -88,12 +108,12 @@ export default function ResumeManager() {
     if (!canUpload) return
 
     if (file.type !== 'application/pdf' && !file.name.endsWith('.pdf')) {
-      alert('Only PDF documents are supported.')
+      setError('Only PDF documents are supported.')
       return
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      alert('File size exceeds the 5MB limit.')
+      setError('File size exceeds the 5MB limit.')
       return
     }
 
@@ -102,8 +122,6 @@ export default function ResumeManager() {
     setFormData({
       title: baseName,
       targetRole: '',
-      specialization: '',
-      skillsInput: '',
       isPrimary: resumes.length === 0,
     })
     setUploadModalOpen(true)
@@ -115,52 +133,20 @@ export default function ResumeManager() {
 
     setIsUploading(true)
 
-    const skillsArray = formData.skillsInput
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-
     try {
-      const uploaded = await api.uploadResume(pendingFile, {
+      await api.uploadResume(pendingFile, {
         title: formData.title.trim() || pendingFile.name,
         targetRole: formData.targetRole.trim() || formData.title.trim(),
         isPrimary: formData.isPrimary,
       })
-
-      if (uploaded) {
-        const parsedSkills = Array.isArray(uploaded.parsedData?.skills)
-          ? uploaded.parsedData.skills.map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean)
-          : skillsArray
-
-        addResume({
-          id: uploaded.id,
-          title: uploaded.title,
-          fileName: uploaded.fileName,
-          fileUrl: uploaded.fileUrl,
-          fileSize: `${Math.round(uploaded.fileSize / 1024)} KB`,
-          uploadedAt: new Date(uploaded.createdAt || Date.now()).toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          }),
-          isPrimary: uploaded.isPrimary,
-          targetRole: uploaded.targetRole || formData.targetRole.trim() || '',
-          specialization: formData.specialization.trim() || '',
-          skills: parsedSkills.length > 0 ? parsedSkills : skillsArray,
-          parsedData: uploaded.parsedData || null,
-          parseStatus: 'HEALTHY',
-          textExtractable: true,
-        })
-        fetchData(true)
-      }
-    } catch (err) {
-      console.error('Failed to upload resume to S3:', err)
-      alert(err.message || 'Failed to upload resume')
-    } finally {
-      setIsUploading(false)
+      await fetchData(true)
       setUploadModalOpen(false)
       setPendingFile(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
+    } catch (err) {
+      setError(err.message || 'Failed to upload resume')
+    } finally {
+      setIsUploading(false)
     }
   }
 
@@ -209,7 +195,7 @@ export default function ResumeManager() {
             </span>
           </div>
           <p className="text-xs text-on-surface-variant mt-1">
-            Maintain tailored resume profiles for different engineering roles. When applying, the best-matched variant is automatically recommended.
+            Uploaded resumes are parsed and stored as structured engineering profiles. Individual match scores are calculated dynamically when compared against specific Job Descriptions on the Explore Jobs board.
           </p>
         </div>
 
@@ -245,7 +231,12 @@ export default function ResumeManager() {
       />
 
       {/* Resumes Grid or Clean Empty State */}
-      {resumes.length === 0 ? (
+      {loading && resumes.length === 0 ? (
+        <div className="py-16 text-center space-y-2">
+          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-xs text-secondary">Loading resumes...</p>
+        </div>
+      ) : resumes.length === 0 ? (
         <Card className="text-center py-16 border border-dashed border-outline-variant/80 bg-surface-container-low/20 space-y-3">
           <div className="w-14 h-14 rounded-2xl bg-surface-container flex items-center justify-center mx-auto text-primary shadow-subtle">
             <span className="material-symbols-outlined text-[32px]">upload_file</span>
@@ -253,7 +244,7 @@ export default function ResumeManager() {
           <div>
             <h3 className="text-base font-bold text-on-surface">No resumes uploaded yet</h3>
             <p className="text-xs text-secondary mt-1 max-w-md mx-auto">
-              Upload your resume (PDF) to unlock real-time match scoring and candidate analysis against live requisitions.
+              Upload your resume (PDF) to unlock real-time match scoring and analysis against open jobs.
             </p>
           </div>
           <button
@@ -271,6 +262,9 @@ export default function ResumeManager() {
           {resumes.map((resume) => {
             const linkedApps = getLinkedApplications(resume)
             const isLocked = linkedApps.length > 0
+            const parseStatus = (resume.parseStatus || 'COMPLETED').toUpperCase()
+            const isProcessing = parseStatus === 'PROCESSING'
+            const isFailed = parseStatus === 'FAILED'
 
             return (
               <Card
@@ -298,18 +292,38 @@ export default function ResumeManager() {
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-secondary font-medium mt-0.5">{resume.targetRole}</p>
+                        {resume.targetRole && (
+                          <p className="text-xs text-secondary font-medium mt-0.5">{resume.targetRole}</p>
+                        )}
                       </div>
                     </div>
 
-                    {/* Clean Parse Indicator */}
-                    <span
-                      className="shrink-0 text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1"
-                      title="Clean text extractable PDF parse"
-                    >
-                      <span className="material-symbols-outlined text-[13px]">check</span>
-                      Clean Parse
-                    </span>
+                    {/* Real Parse Status Indicator */}
+                    {isProcessing ? (
+                      <span
+                        className="shrink-0 text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1"
+                        title="Extracting text and skills from your PDF"
+                      >
+                        <span className="material-symbols-outlined text-[13px] animate-spin">progress_activity</span>
+                        Parsing...
+                      </span>
+                    ) : isFailed ? (
+                      <span
+                        className="shrink-0 text-red-800 bg-red-50 border border-red-200/80 px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1"
+                        title={resume.parsedData?.parseError || 'Resume parsing failed'}
+                      >
+                        <span className="material-symbols-outlined text-[13px]">error</span>
+                        Parse Failed
+                      </span>
+                    ) : (
+                      <span
+                        className="shrink-0 text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1"
+                        title="Resume text parsed successfully"
+                      >
+                        <span className="material-symbols-outlined text-[13px]">check</span>
+                        Ready
+                      </span>
+                    )}
                   </div>
 
                   {/* File Details Line */}
@@ -318,37 +332,34 @@ export default function ResumeManager() {
                       {resume.fileName}
                     </span>
                     <span>•</span>
-                    <span>{resume.fileSize}</span>
+                    <span>{formatFileSize(resume.fileSize)}</span>
                     <span>•</span>
                     <span>Uploaded {resume.uploadedAt}</span>
                   </div>
 
-                  {/* Focus Specialization & Skill Tags */}
-                  {(resume.specialization || (resume.skills && resume.skills.length > 0)) && (
-                    <div className="space-y-1.5 pt-0.5">
-                      {resume.specialization && (
-                        <p className="text-[11px] text-secondary font-medium truncate">
-                          Focus: <span className="text-on-surface">{resume.specialization}</span>
-                        </p>
-                      )}
-                      {resume.skills && resume.skills.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {resume.skills.slice(0, 4).map((skill, idx) => (
-                            <span
-                              key={idx}
-                              className="px-2 py-0.5 rounded text-[10px] font-medium bg-surface-container text-on-surface-variant border border-outline-variant/50"
-                            >
-                              {skill}
-                            </span>
-                          ))}
-                          {resume.skills.length > 4 && (
-                            <span className="px-1.5 py-0.5 text-[10px] text-secondary font-medium">
-                              +{resume.skills.length - 4} more
-                            </span>
-                          )}
-                        </div>
+                  {/* Skill Tags */}
+                  {resume.skills && resume.skills.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {resume.skills.slice(0, 4).map((skill, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 rounded text-[10px] font-medium bg-surface-container text-on-surface-variant border border-outline-variant/50"
+                        >
+                          {skill}
+                        </span>
+                      ))}
+                      {resume.skills.length > 4 && (
+                        <span className="px-1.5 py-0.5 text-[10px] text-secondary font-medium">
+                          +{resume.skills.length - 4} more
+                        </span>
                       )}
                     </div>
+                  )}
+
+                  {isFailed && (
+                    <p className="text-[11px] text-red-700 bg-red-50/70 border border-red-200/80 px-2.5 py-1.5 rounded-lg">
+                      {resume.parsedData?.parseError || 'Could not extract resume text. Try deleting and uploading a standard PDF.'}
+                    </p>
                   )}
 
                   {/* Clean Status Pill (Locked vs Unsubmitted) */}
@@ -356,20 +367,20 @@ export default function ResumeManager() {
                     {isLocked ? (
                       <div
                         className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg flex items-center justify-between gap-2"
-                        title="Attached to submitted requisitions. Protected from deletion to preserve hiring pipeline integrity."
+                        title="Attached to submitted applications so it cannot be deleted."
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="material-symbols-outlined text-[14px] text-amber-700 shrink-0">lock</span>
                           <span className="font-medium truncate">
-                            Active in {linkedApps.length} requisition{linkedApps.length > 1 ? 's' : ''} (Locked)
+                            Used in {linkedApps.length} application{linkedApps.length > 1 ? 's' : ''}
                           </span>
                         </div>
-                        <span className="text-[10px] text-amber-700 font-bold shrink-0">Non-deletable</span>
+                        <span className="text-[10px] text-amber-700 font-bold shrink-0">In use</span>
                       </div>
                     ) : (
                       <div className="text-[11px] text-emerald-800 bg-emerald-50/70 border border-emerald-200/60 px-2.5 py-1 rounded-lg flex items-center gap-1.5 font-medium">
                         <span className="material-symbols-outlined text-[14px] text-emerald-600">check_circle</span>
-                        <span>Ready for applications • Unlocked</span>
+                        <span>Available to use</span>
                       </div>
                     )}
                   </div>
@@ -377,21 +388,25 @@ export default function ResumeManager() {
 
                 {/* Minimal Card Footer */}
                 <div className="pt-3.5 mt-3 border-t border-outline-variant/50 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-3">
-                    <Link
-                      to={`/resume/${resume.id}/analysis`}
-                      className="font-semibold text-primary hover:underline flex items-center gap-1"
-                    >
-                      <span>View Analysis</span>
-                      <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-                    </Link>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <ResumePdfButton resumeId={resume.id} fileName={resume.fileName} />
+                    {isProcessing ? (
+                      <span className="font-semibold text-secondary/70 flex items-center gap-1 cursor-not-allowed">
+                        <span>Parsing details...</span>
+                      </span>
+                    ) : (
+                      <Link
+                        to={`/resume/${resume.id}/analysis`}
+                        className="font-semibold text-primary hover:underline flex items-center gap-1"
+                      >
+                        <span>View Analysis</span>
+                        <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
+                      </Link>
+                    )}
 
                     {!resume.isPrimary && (
                       <button
-                        onClick={() => {
-                          setPrimaryResume(resume.id)
-                          api.setPrimaryResume(resume.id).catch(() => null)
-                        }}
+                        onClick={() => setPrimaryResume(resume.id).catch(() => null)}
                         className="text-secondary hover:text-primary font-semibold transition-colors cursor-pointer"
                       >
                         Make Primary
@@ -404,10 +419,13 @@ export default function ResumeManager() {
                     {deleteConfirmId === resume.id ? (
                       <div className="flex items-center gap-1.5">
                         <button
-                          onClick={() => {
-                            deleteResume(resume.id)
-                            api.deleteResume(resume.id).catch(() => null)
+                          onClick={async () => {
                             setDeleteConfirmId(null)
+                            try {
+                              await deleteResume(resume.id)
+                            } catch {
+                              // Error banner is handled in Redux state
+                            }
                           }}
                           className="px-2 py-0.5 rounded bg-red-600 text-white font-semibold text-[11px] hover:bg-red-700 cursor-pointer"
                         >
@@ -424,9 +442,7 @@ export default function ResumeManager() {
                       <button
                         onClick={() => {
                           if (isLocked) {
-                            alert(
-                              'This resume is attached to active applications and cannot be deleted while those applications are active.'
-                            )
+                            setError('This resume is attached to submitted applications and cannot be deleted.')
                             return
                           }
                           setDeleteConfirmId(resume.id)
@@ -515,42 +531,15 @@ export default function ResumeManager() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-secondary mb-1">
-                    Target Role
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.targetRole}
-                    onChange={(e) => setFormData({ ...formData, targetRole: e.target.value })}
-                    placeholder="e.g. Software Engineer"
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-outline-variant bg-surface-container-lowest focus:border-primary outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-secondary mb-1">
-                    Specialization
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.specialization}
-                    onChange={(e) => setFormData({ ...formData, specialization: e.target.value })}
-                    placeholder="e.g. Distributed Systems"
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-outline-variant bg-surface-container-lowest focus:border-primary outline-hidden"
-                  />
-                </div>
-              </div>
-
               <div>
                 <label className="block text-xs font-semibold text-secondary mb-1">
-                  Core Skills (Comma separated)
+                  Target Role
                 </label>
                 <input
                   type="text"
-                  value={formData.skillsInput}
-                  onChange={(e) => setFormData({ ...formData, skillsInput: e.target.value })}
-                  placeholder="e.g. Python, SQL, Docker"
+                  value={formData.targetRole}
+                  onChange={(e) => setFormData({ ...formData, targetRole: e.target.value })}
+                  placeholder="e.g. Software Engineer"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-outline-variant bg-surface-container-lowest focus:border-primary outline-hidden"
                 />
               </div>

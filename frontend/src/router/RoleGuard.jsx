@@ -21,11 +21,14 @@ export default function RoleGuard({ requiredRole = null }) {
   }
 
   if (!isAuthenticated && !hasToken) {
-    return <Navigate to="/auth/login" replace />
+    return <Navigate to={requiredRole === 'recruiter' ? '/auth/recruiter' : '/auth/jobseeker'} replace />
   }
 
-  if (requiredRole && role && role !== requiredRole) {
-    // Redirect to the correct home for the user's actual role
+  if (requiredRole && role !== requiredRole) {
+    // Redirect to the correct home for the user's actual role, or sign in if role is missing
+    if (!role) {
+      return <Navigate to={requiredRole === 'recruiter' ? '/auth/recruiter' : '/auth/jobseeker'} replace />
+    }
     return <Navigate to={role === 'recruiter' ? '/recruiter/dashboard' : '/dashboard'} replace />
   }
 

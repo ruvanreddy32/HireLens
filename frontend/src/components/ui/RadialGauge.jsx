@@ -16,6 +16,10 @@ export default function RadialGauge({
   color = 'text-primary',
   trackColor = 'text-surface-container',
 }) {
+  const safeScore = Number.isFinite(Number(score))
+    ? Math.min(100, Math.max(0, Math.round(Number(score))))
+    : 0
+
   if (size === 'lg' || size === 'md') {
     const isMd = size === 'md'
     const radius = isMd ? 34 : 50
@@ -23,7 +27,7 @@ export default function RadialGauge({
     const center = viewBoxSize / 2
     const strokeW = isMd ? 7 : 10
     const circumference = 2 * Math.PI * radius
-    const dashOffset = circumference * (1 - score / 100)
+    const dashOffset = circumference * (1 - safeScore / 100)
 
     return (
       <div className={`relative ${isMd ? 'w-20 h-20' : 'w-32 h-32'} flex items-center justify-center flex-shrink-0`}>
@@ -53,10 +57,7 @@ export default function RadialGauge({
         </svg>
         <div className="absolute flex flex-col items-center justify-center text-center">
           <span className={`${isMd ? 'text-xl' : 'text-3xl'} font-bold tracking-tight text-on-surface leading-none`}>
-            {score}
-          </span>
-          <span className={`${isMd ? 'text-[9px]' : 'text-[11px]'} uppercase font-bold text-primary mt-0.5`}>
-            {isMd ? '%' : '/ 100'}
+            {safeScore}%
           </span>
         </div>
       </div>
@@ -64,7 +65,7 @@ export default function RadialGauge({
   }
 
   // Small variant: path element, viewBox 36x36, stroke-dasharray trick
-  const dashArray = `${score}, 100`
+  const dashArray = `${safeScore}, 100`
 
   return (
     <div className="relative w-12 h-12 flex items-center justify-center flex-shrink-0">
@@ -89,7 +90,7 @@ export default function RadialGauge({
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <span className={`text-[13px] leading-none font-bold ${color}`}>
-          {score}%
+          {safeScore}%
         </span>
       </div>
     </div>

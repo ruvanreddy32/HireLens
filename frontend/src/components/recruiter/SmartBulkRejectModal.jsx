@@ -1,22 +1,22 @@
 import { useState, useMemo } from 'react'
+import { isTerminalOrLockedStatus } from '../../utils/applicationStatus'
 
 const PILLARS = [
-  { key: 'skills',        label: 'Skills Alignment',  icon: 'psychology',    color: 'text-primary',     bar: 'bg-primary' },
-  { key: 'experience',    label: 'Experience Depth',  icon: 'work_history',  color: 'text-blue-600',    bar: 'bg-blue-500' },
-  { key: 'projects',      label: 'Project Rigor',     icon: 'rocket_launch', color: 'text-purple-600',  bar: 'bg-purple-500' },
-  { key: 'proof_of_work', label: 'Proof of Work',     icon: 'verified',      color: 'text-emerald-600', bar: 'bg-emerald-500' },
+  { key: 'skills',        label: 'Skills Match',     icon: 'psychology',    color: 'text-primary',     bar: 'bg-primary' },
+  { key: 'experience',    label: 'Experience',       icon: 'work_history',  color: 'text-blue-600',    bar: 'bg-blue-500' },
+  { key: 'projects',      label: 'Projects',         icon: 'rocket_launch', color: 'text-purple-600',  bar: 'bg-purple-500' },
+  { key: 'proof_of_work', label: 'Code & Projects',     icon: 'verified',      color: 'text-emerald-600', bar: 'bg-emerald-500' },
 ]
 
 const OVERALL_PRESETS = [50, 60, 70, 80]
 
 const MODES = [
-  { key: 'knockout', label: 'Knockout Gate',  icon: 'block'       },
   { key: 'overall',  label: 'Overall Score',  icon: 'donut_large' },
   { key: 'section',  label: 'By Section',     icon: 'tune'        },
 ]
 
 export default function SmartBulkRejectModal({ isOpen, onClose, rankedCandidates, batchUpdateStatus }) {
-  const [activeMode, setActiveMode] = useState('knockout')
+  const [activeMode, setActiveMode] = useState('overall')
   const [overallThreshold, setOverallThreshold] = useState(80)
   const [pillarRules, setPillarRules] = useState({
     skills:        { enabled: false, threshold: 70 },
@@ -30,9 +30,7 @@ export default function SmartBulkRejectModal({ isOpen, onClose, rankedCandidates
   const targetCandidates = useMemo(() => {
     if (!rankedCandidates) return []
     return rankedCandidates.filter((c) => {
-      if (c.status === 'Rejected') return false
-
-      if (activeMode === 'knockout') return !!c.isKnockedOut
+      if (c.rank == null || isTerminalOrLockedStatus(c.status)) return false
 
       if (activeMode === 'overall') return (c.overallScore ?? 0) < overallThreshold
 
@@ -47,7 +45,6 @@ export default function SmartBulkRejectModal({ isOpen, onClose, rankedCandidates
   }, [activeMode, overallThreshold, pillarRules, sectionLogic, rankedCandidates])
 
   const getRejectReason = (c) => {
-    if (activeMode === 'knockout') return c.knockoutReasons?.[0] || 'Knockout criterion triggered'
     if (activeMode === 'overall') return `Overall ${c.overallScore ?? 0}% < ${overallThreshold}%`
     const failingPillars = PILLARS.filter(
       (p) => pillarRules[p.key]?.enabled && (c.pillarScores?.[p.key] ?? 0) < pillarRules[p.key].threshold
@@ -66,7 +63,7 @@ export default function SmartBulkRejectModal({ isOpen, onClose, rankedCandidates
   const updatePillar = (key, field, value) =>
     setPillarRules((prev) => ({ ...prev, [key]: { ...prev[key], [field]: value } }))
 
-  const totalActive = rankedCandidates?.filter((c) => c.status !== 'Rejected').length ?? 0
+  const totalActive = rankedCandidates?.filter((c) => c.rank != null && !isTerminalOrLockedStatus(c.status)).length ?? 0
   const isAllWillBeRejected = targetCandidates.length > 0 && targetCandidates.length === totalActive
   const isActionDisabled =
     targetCandidates.length === 0 ||
@@ -95,8 +92,8 @@ export default function SmartBulkRejectModal({ isOpen, onClose, rankedCandidates
               <span className="material-symbols-outlined text-red-600 text-[22px]">auto_delete</span>
             </span>
             <div>
-              <h2 className="text-base font-bold text-on-surface">Smart Bulk Reject</h2>
-              <p className="text-xs text-on-surface-variant mt-0.5">Set rejection criteria — preview updates live</p>
+              <h2 className="text-base font-bold text-on-surface">Bulk Reject Candidates</h2>
+              <p className="text-xs text-on-surface-variant mt-0.5">Set criteria — preview updates automatically</p>
             </div>
           </div>
           <button
@@ -129,32 +126,7 @@ export default function SmartBulkRejectModal({ isOpen, onClose, rankedCandidates
               ))}
             </div>
 
-            {/* ── Mode 1: Knockout Gate ── */}
-            {activeMode === 'knockout' && (
-              <div className="space-y-3">
-                <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex gap-3">
-                  <span className="material-symbols-outlined text-red-500 text-[22px] shrink-0 mt-0.5">block</span>
-                  <div>
-                    <p className="text-sm font-semibold text-red-900">Reject all knockout-failed candidates</p>
-                    <p className="text-xs text-red-700 mt-1 leading-relaxed">
-                      Candidates who failed one or more hard knockout criteria — such as missing mandatory qualifications,
-                      below minimum experience, or work authorization issues — will be marked Rejected.
-                    </p>
-                  </div>
-                </div>
-                <div className="bg-surface-container-low rounded-xl p-4 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-semibold text-on-surface">Candidates with knockout flags</p>
-                    <p className="text-xs text-on-surface-variant mt-0.5">Already-rejected candidates are excluded</p>
-                  </div>
-                  <span className="text-2xl font-black text-red-600">
-                    {rankedCandidates?.filter((c) => c.isKnockedOut && c.status !== 'Rejected').length ?? 0}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* ── Mode 2: Overall Score Threshold ── */}
+            {/* ── Mode 1: Overall Score Threshold ── */}
             {activeMode === 'overall' && (
               <div className="space-y-4">
                 <div>
@@ -217,8 +189,8 @@ export default function SmartBulkRejectModal({ isOpen, onClose, rankedCandidates
                   <span className="text-[11px] font-bold text-secondary uppercase tracking-wider block mb-2">Rejection Logic</span>
                   <div className="flex gap-1.5 p-1 bg-surface-container-low rounded-xl w-fit">
                     {[
-                      { val: 'any', label: 'Fail ANY pillar', sub: 'Stricter' },
-                      { val: 'all', label: 'Fail ALL pillars', sub: 'Lenient' },
+                      { val: 'any', label: 'Below minimum in ANY selected area', sub: 'Stricter' },
+                      { val: 'all', label: 'Below minimum in ALL selected areas', sub: 'Lenient' },
                     ].map(({ val, label, sub }) => (
                       <button
                         key={val}
@@ -356,10 +328,10 @@ export default function SmartBulkRejectModal({ isOpen, onClose, rankedCandidates
               )}
             </div>
 
-            {/* Undo note */}
-            <div className="bg-surface-container-low border border-outline-variant/40 rounded-lg px-3 py-2.5 flex items-start gap-2 text-xs text-on-surface-variant">
-              <span className="material-symbols-outlined text-[14px] mt-0.5 shrink-0">undo</span>
-              <span>Rejections are reversible — restore any candidate from their profile or by editing their status in the candidate list.</span>
+            {/* Final action note */}
+            <div className="bg-amber-50/70 border border-amber-200/80 rounded-lg px-3 py-2.5 flex items-start gap-2 text-xs text-amber-900">
+              <span className="material-symbols-outlined text-[14px] mt-0.5 shrink-0">info</span>
+              <span>Rejected applications are final and cannot be moved back to earlier stages.</span>
             </div>
           </div>
         </div>

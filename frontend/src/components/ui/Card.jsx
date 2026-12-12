@@ -9,7 +9,7 @@
 export default function Card({ children, className = '', padding = true }) {
   return (
     <div
-      className={`bg-surface-container-lowest rounded-2xl border border-outline-variant/70 shadow-card transition-all duration-200 ${padding ? 'p-4 sm:p-5' : ''} ${className}`}
+      className={`bg-surface-container-lowest rounded-xl border border-outline-variant/80 shadow-card transition-all duration-200 ${padding ? 'p-4 sm:p-5' : ''} ${className}`}
     >
       {children}
     </div>

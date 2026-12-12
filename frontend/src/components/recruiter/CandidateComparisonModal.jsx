@@ -1,6 +1,13 @@
+import { evaluationLabel } from '../../utils/scoring'
+import { Link } from 'react-router-dom'
 import Card from '../ui/Card'
 import RadialGauge from '../ui/RadialGauge'
 import StatusBadge from '../ui/StatusBadge'
+import {
+  PIPELINE_STAGE_OPTIONS,
+  canTransitionUIStatus,
+  isTerminalOrLockedStatus,
+} from '../../utils/applicationStatus'
 
 export default function CandidateComparisonModal({
   candidates,
@@ -18,10 +25,10 @@ export default function CandidateComparisonModal({
           <div>
             <h2 className="text-xl font-bold text-on-surface flex items-center gap-2">
               <span className="material-symbols-outlined text-primary text-[24px]">compare_arrows</span>
-              Candidate Multi-Pillar Comparison
+              Compare Candidates
             </h2>
             <p className="text-xs text-on-surface-variant mt-0.5">
-              Comparing {candidates.length} candidates side-by-side across all 4 evaluation pillars
+              Comparing {candidates.length} candidates side-by-side
             </p>
           </div>
           <button
@@ -33,7 +40,15 @@ export default function CandidateComparisonModal({
         </div>
 
         {/* Comparison Grid */}
-        <div className={`grid grid-cols-1 md:grid-cols-${candidates.length} gap-4`}>
+        <div
+          className={`grid grid-cols-1 ${
+            candidates.length >= 3
+              ? 'md:grid-cols-3'
+              : candidates.length === 2
+              ? 'md:grid-cols-2'
+              : 'md:grid-cols-1'
+          } gap-4`}
+        >
           {candidates.map((candidate) => (
             <Card key={candidate.id} className="space-y-4 border border-outline-variant/70">
               {/* Profile card */}
@@ -47,7 +62,7 @@ export default function CandidateComparisonModal({
                   <h3 className="font-bold text-sm text-on-surface truncate">{candidate.name}</h3>
                   <p className="text-xs text-secondary truncate">{candidate.role}</p>
                   <p className="text-[11px] text-on-surface-variant truncate">
-                    {candidate.company} • {candidate.yearsExp} yrs
+                    {candidate.company} • {candidate.yearsExp ?? 0} yrs
                   </p>
                 </div>
               </div>
@@ -56,53 +71,53 @@ export default function CandidateComparisonModal({
               <div className="flex items-center justify-between bg-surface-container-low p-2.5 rounded-xl">
                 <StatusBadge status={candidate.status} />
                 <div className="flex items-center gap-2">
-                  <RadialGauge score={candidate.overallScore} size="sm" color="text-primary-container" />
+                  {candidate.overallScore !== null && <RadialGauge score={candidate.overallScore} size="sm" color="text-primary-container" />}
                   <div className="text-right">
                     <span className="text-xs font-bold text-on-surface block leading-none">
-                      {candidate.overallScore}%
+                      {candidate.overallScore === null ? evaluationLabel(candidate.evaluationStatus) : `${candidate.overallScore}%`}
                     </span>
                     <span className="text-[9px] uppercase font-semibold text-secondary">Match</span>
                   </div>
                 </div>
               </div>
 
-              {/* 4 Pillars Breakdown */}
+              {/* Score Breakdown */}
               <div className="space-y-2 bg-surface-container-lowest border border-outline-variant/60 p-3 rounded-xl text-xs">
                 <span className="font-bold text-secondary uppercase tracking-wider text-[10px]">
-                  4-Pillar Scores
+                  Score Breakdown
                 </span>
 
                 <div className="space-y-1.5 pt-1">
                   <div className="flex justify-between items-center text-[11px]">
                     <span className="text-on-surface-variant">Skills Match:</span>
-                    <span className="font-bold text-on-surface">{candidate.pillarScores?.skills}%</span>
+                    <span className="font-bold text-on-surface">{candidate.pillarScores?.skills ?? 0}%</span>
                   </div>
                   <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-                    <div className="bg-primary h-full rounded-full" style={{ width: `${candidate.pillarScores?.skills}%` }} />
+                    <div className="bg-primary h-full rounded-full" style={{ width: `${candidate.pillarScores?.skills ?? 0}%` }} />
                   </div>
 
                   <div className="flex justify-between items-center text-[11px] pt-1">
-                    <span className="text-on-surface-variant">Experience Depth:</span>
-                    <span className="font-bold text-on-surface">{candidate.pillarScores?.experience}%</span>
+                    <span className="text-on-surface-variant">Experience:</span>
+                    <span className="font-bold text-on-surface">{candidate.pillarScores?.experience ?? 0}%</span>
                   </div>
                   <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-                    <div className="bg-blue-600 h-full rounded-full" style={{ width: `${candidate.pillarScores?.experience}%` }} />
+                    <div className="bg-blue-600 h-full rounded-full" style={{ width: `${candidate.pillarScores?.experience ?? 0}%` }} />
                   </div>
 
                   <div className="flex justify-between items-center text-[11px] pt-1">
-                    <span className="text-on-surface-variant">Project Rigor:</span>
-                    <span className="font-bold text-on-surface">{candidate.pillarScores?.projects}%</span>
+                    <span className="text-on-surface-variant">Projects:</span>
+                    <span className="font-bold text-on-surface">{candidate.pillarScores?.projects ?? 0}%</span>
                   </div>
                   <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-                    <div className="bg-purple-600 h-full rounded-full" style={{ width: `${candidate.pillarScores?.projects}%` }} />
+                    <div className="bg-purple-600 h-full rounded-full" style={{ width: `${candidate.pillarScores?.projects ?? 0}%` }} />
                   </div>
 
                   <div className="flex justify-between items-center text-[11px] pt-1">
-                    <span className="text-on-surface-variant">Proof of Work (Code):</span>
-                    <span className="font-bold text-on-surface">{candidate.pillarScores?.proof_of_work}%</span>
+                    <span className="text-on-surface-variant">Code & Projects:</span>
+                    <span className="font-bold text-on-surface">{candidate.pillarScores?.proof_of_work ?? 0}%</span>
                   </div>
                   <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-                    <div className="bg-emerald-600 h-full rounded-full" style={{ width: `${candidate.pillarScores?.proof_of_work}%` }} />
+                    <div className="bg-emerald-600 h-full rounded-full" style={{ width: `${candidate.pillarScores?.proof_of_work ?? 0}%` }} />
                   </div>
                 </div>
               </div>
@@ -126,11 +141,11 @@ export default function CandidateComparisonModal({
                 </div>
               </div>
 
-              {/* Proof of Work Highlight */}
+              {/* Verified Code & Projects Highlight */}
               <div className="space-y-1.5 text-xs bg-surface-container-low p-2.5 rounded-xl">
                 <span className="font-bold text-secondary uppercase tracking-wider text-[10px] flex items-center gap-1">
                   <span className="material-symbols-outlined text-primary text-[14px]">verified</span>
-                  Proof of Work Artifacts
+                  Code & Project Highlights
                 </span>
                 {candidate.proofOfWorkDetails?.verifiedLinks?.length > 0 ? (
                   <ul className="space-y-1 text-[11px] text-on-surface-variant">
@@ -143,26 +158,35 @@ export default function CandidateComparisonModal({
                 )}
               </div>
 
-              {/* Quick status button */}
+              {/* Quick status selector (forward-only) */}
               <div className="pt-2 border-t border-outline-variant/40 flex items-center justify-between">
                 <select
                   value={candidate.status}
+                  disabled={isTerminalOrLockedStatus(candidate.status)}
                   onChange={(e) => onUpdateStatus(candidate.id, e.target.value)}
-                  className="bg-surface-container border border-outline-variant rounded-lg px-2 py-1 text-xs font-semibold text-on-surface"
+                  className="bg-surface-container border border-outline-variant rounded-lg px-2 py-1 text-xs font-semibold text-on-surface disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  <option value="Applied">Applied</option>
-                  <option value="Under Review">Under Review</option>
-                  <option value="Shortlisted">Shortlisted</option>
-                  <option value="Interviewing">Interviewing</option>
-                  <option value="Rejected">Rejected</option>
+                  {!PIPELINE_STAGE_OPTIONS.includes(candidate.status) && (
+                    <option value={candidate.status}>{candidate.status}</option>
+                  )}
+                  {PIPELINE_STAGE_OPTIONS.map((stage) => {
+                    const isCurrent = stage === candidate.status
+                    const canMove = canTransitionUIStatus(candidate.status, stage)
+                    return (
+                      <option key={stage} value={stage} disabled={!isCurrent && !canMove}>
+                        {stage}
+                      </option>
+                    )
+                  })}
                 </select>
 
-                <a
-                  href={`/recruiter/candidates/${candidate.id}`}
+                <Link
+                  to={`/recruiter/candidates/${candidate.id}`}
+                  onClick={onClose}
                   className="text-xs font-semibold text-primary hover:underline"
                 >
                   Full Analysis →
-                </a>
+                </Link>
               </div>
             </Card>
           ))}

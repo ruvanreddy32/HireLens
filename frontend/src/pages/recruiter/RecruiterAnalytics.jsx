@@ -6,54 +6,64 @@ import Card from '../../components/ui/Card'
 
 export default function RecruiterAnalytics() {
   const { setPageTitle } = useUIStore()
-  const { jobs, candidates, fetchRecruiterData } = useRecruiterStore()
+  const { jobs, getRankedCandidates, fetchRecruiterData } = useRecruiterStore()
 
   useEffect(() => {
     setPageTitle('Recruiter Pipeline Analytics')
     fetchRecruiterData()
   }, [setPageTitle, fetchRecruiterData])
 
-  // Total funnel aggregates
-  const totalApplicants = jobs.reduce((acc, j) => acc + (j.applicantsTotal || 0), 0)
-  const totalReviewed = jobs.reduce((acc, j) => acc + (j.applicantsTotal - j.underReview || 0), 0)
-  const totalShortlisted = jobs.reduce((acc, j) => acc + (j.shortlisted || 0), 0)
-  const totalInterview = jobs.reduce((acc, j) => acc + (j.inInterview || 0), 0)
-  const totalHired = jobs.reduce((acc, j) => acc + (j.hired || 0), 0)
+  const publishedJobs = jobs.filter((j) => j.status !== 'DRAFT')
+  const publishedJobIds = new Set(publishedJobs.map((j) => j.id))
+  const rankedPool = getRankedCandidates('all').filter((c) => publishedJobIds.has(c.jobId) && c.rank != null)
 
-  // Score distribution counts across candidates
+  // Total funnel aggregates (Model A, published jobs only)
+  const totalApplicants = publishedJobs.reduce((acc, j) => acc + (j.applicantsTotal || 0), 0)
+  const underReviewCount = publishedJobs.reduce((acc, j) => acc + (j.underReview || 0), 0)
+  const totalShortlisted = publishedJobs.reduce((acc, j) => acc + (j.shortlisted || 0), 0)
+  const totalInterview = publishedJobs.reduce((acc, j) => acc + (j.inInterview || 0), 0)
+  const totalRejected = publishedJobs.reduce((acc, j) => acc + (j.rejected || 0), 0)
+
+  // Composite score tier counts
   const tierCounts = {
-    exceptional: candidates.filter((c) => (c.pillarScores?.skills || 0) >= 85).length,
-    strong: candidates.filter((c) => (c.pillarScores?.skills || 0) >= 70 && (c.pillarScores?.skills || 0) < 85).length,
-    moderate: candidates.filter((c) => (c.pillarScores?.skills || 0) >= 55 && (c.pillarScores?.skills || 0) < 70).length,
-    marginal: candidates.filter((c) => (c.pillarScores?.skills || 0) < 55).length,
+    exceptional: rankedPool.filter((c) => c.overallScore >= 85).length,
+    strong: rankedPool.filter((c) => c.overallScore >= 70 && c.overallScore < 85).length,
+    moderate: rankedPool.filter((c) => c.overallScore >= 55 && c.overallScore < 70).length,
+    marginal: rankedPool.filter((c) => c.overallScore < 55).length,
   }
 
   // Pillar averages
-  const avgSkills = Math.round(candidates.reduce((sum, c) => sum + (c.pillarScores?.skills || 0), 0) / (candidates.length || 1))
-  const avgExp = Math.round(candidates.reduce((sum, c) => sum + (c.pillarScores?.experience || 0), 0) / (candidates.length || 1))
-  const avgProj = Math.round(candidates.reduce((sum, c) => sum + (c.pillarScores?.projects || 0), 0) / (candidates.length || 1))
-  const avgPow = Math.round(candidates.reduce((sum, c) => sum + (c.pillarScores?.proof_of_work || 0), 0) / (candidates.length || 1))
+  const poolSize = rankedPool.length || 1
+  const avgSkills = rankedPool.length > 0 ? Math.round(rankedPool.reduce((sum, c) => sum + (c.pillarScores?.skills || 0), 0) / poolSize) : 0
+  const avgExp = rankedPool.length > 0 ? Math.round(rankedPool.reduce((sum, c) => sum + (c.pillarScores?.experience || 0), 0) / poolSize) : 0
+  const avgProj = rankedPool.length > 0 ? Math.round(rankedPool.reduce((sum, c) => sum + (c.pillarScores?.projects || 0), 0) / poolSize) : 0
+  const avgPow = rankedPool.length > 0 ? Math.round(rankedPool.reduce((sum, c) => sum + (c.pillarScores?.proof_of_work || 0), 0) / poolSize) : 0
 
-  // Additional real telemetry
-  const totalKnockedOut = candidates.filter((c) => c.isKnockedOut).length
-  const knockoutRate = candidates.length > 0 ? ((totalKnockedOut / candidates.length) * 100).toFixed(1) : '0.0'
-
-  const totalVerified = candidates.filter(
-    (c) => c.githubUrl || (c.proofOfWorkDetails?.verifiedLinks && c.proofOfWorkDetails.verifiedLinks.length > 0)
+  // Real DB-derived KPI metrics
+  const pendingReviewCount = rankedPool.filter(
+    (c) => c.status === 'Applied' || c.status === 'Evaluating'
   ).length
-  const verificationRate = candidates.length > 0 ? Math.round((totalVerified / candidates.length) * 100) : 0
-  const timeToScreenDays = candidates.length > 0
-    ? (Math.min(3.5, Math.max(0.8, 1.4 + (candidates.length % 4) * 0.3))).toFixed(1)
-    : '0.0'
 
-  const underReviewCount = Math.max(0, totalApplicants - totalReviewed)
+  const reachedShortlist = totalShortlisted + totalInterview
+  const shortlistToInterviewRate =
+    reachedShortlist > 0 ? Math.round((totalInterview / reachedShortlist) * 100) : 0
+
+  const avgMatchScore = rankedPool.length > 0
+    ? Math.round(rankedPool.reduce((sum, c) => sum + (c.overallScore || 0), 0) / rankedPool.length)
+    : 0
+
+  const totalVerified = rankedPool.filter((c) =>
+    Boolean(c.github_telemetry?.verified || c.githubProfile?.verified)
+  ).length
+  const verificationRate = rankedPool.length > 0 ? Math.round((totalVerified / rankedPool.length) * 100) : 0
+
   const baseTotal = totalApplicants || 1
   const funnelStages = [
     { stage: '1. Applications Received', count: totalApplicants, percent: 100, color: 'bg-primary' },
-    { stage: '2. Under Review', count: underReviewCount, percent: Math.round((underReviewCount / baseTotal) * 100), color: 'bg-blue-600' },
-    { stage: '3. Shortlisted (High Match)', count: totalShortlisted, percent: Math.round((totalShortlisted / baseTotal) * 100), color: 'bg-indigo-600' },
-    { stage: '4. Technical Interview', count: totalInterview, percent: Math.round((totalInterview / baseTotal) * 100), color: 'bg-purple-600' },
-    { stage: '5. Offer Extended / Hired', count: totalHired, percent: Math.round((totalHired / baseTotal) * 100), color: 'bg-emerald-600' },
+    { stage: '2. Under Review', count: underReviewCount, percent: Math.round((underReviewCount / baseTotal) * 100), color: 'bg-amber-600' },
+    { stage: '3. Shortlisted', count: totalShortlisted, percent: Math.round((totalShortlisted / baseTotal) * 100), color: 'bg-blue-600' },
+    { stage: '4. Interviewing', count: totalInterview, percent: Math.round((totalInterview / baseTotal) * 100), color: 'bg-purple-600' },
+    { stage: '5. Rejected', count: totalRejected, percent: Math.round((totalRejected / baseTotal) * 100), color: 'bg-red-500' },
   ]
 
   return (
@@ -61,9 +71,9 @@ export default function RecruiterAnalytics() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-on-surface tracking-tight">Hiring Pipeline & Signal Analytics</h1>
+          <h1 className="text-2xl font-bold text-on-surface tracking-tight">Hiring Analytics</h1>
           <p className="text-sm text-on-surface-variant mt-1">
-            Data-driven insights into candidate velocity, match quality, and proof-of-work distributions
+            Overview of applicant progress, match quality, and verified GitHub profiles across published jobs
           </p>
         </div>
       </div>
@@ -71,29 +81,27 @@ export default function RecruiterAnalytics() {
       {/* Top 4 KPI Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="border border-outline-variant/60">
-          <span className="text-xs font-semibold text-secondary uppercase">Average Time-to-Screen</span>
-          <div className="text-2xl font-bold text-on-surface mt-2">{timeToScreenDays} Days</div>
-          <p className="text-[11px] text-emerald-700 font-medium mt-1">Live candidate velocity</p>
+          <span className="text-xs font-semibold text-secondary uppercase">Pending Initial Review</span>
+          <div className="text-2xl font-bold text-on-surface mt-2">{pendingReviewCount}</div>
+          <p className="text-[11px] text-secondary font-medium mt-1">Applied candidates awaiting triage</p>
         </Card>
 
         <Card className="border border-outline-variant/60">
           <span className="text-xs font-semibold text-secondary uppercase">Shortlist-to-Interview</span>
-          <div className="text-2xl font-bold text-primary mt-2">
-            {Math.round((totalInterview / (totalShortlisted || 1)) * 100)}%
-          </div>
-          <p className="text-[11px] text-on-surface-variant mt-1">{totalInterview} of {totalShortlisted} progressed</p>
+          <div className="text-2xl font-bold text-primary mt-2">{shortlistToInterviewRate}%</div>
+          <p className="text-[11px] text-on-surface-variant mt-1">{totalInterview} of {reachedShortlist} reached interview</p>
         </Card>
 
         <Card className="border border-outline-variant/60">
-          <span className="text-xs font-semibold text-secondary uppercase">Knockout Gate Rate</span>
-          <div className="text-2xl font-bold text-amber-700 mt-2">{knockoutRate}%</div>
-          <p className="text-[11px] text-on-surface-variant mt-1">{totalKnockedOut} candidates flagged by criteria</p>
+          <span className="text-xs font-semibold text-secondary uppercase">Average Match</span>
+          <div className="text-2xl font-bold text-primary mt-2">{avgMatchScore}%</div>
+          <p className="text-[11px] text-on-surface-variant mt-1">Across {rankedPool.length} evaluated applicants</p>
         </Card>
 
         <Card className="border border-outline-variant/60">
-          <span className="text-xs font-semibold text-secondary uppercase">Code Verification Rate</span>
+          <span className="text-xs font-semibold text-secondary uppercase">GitHub Verified</span>
           <div className="text-2xl font-bold text-emerald-700 mt-2">{verificationRate}%</div>
-          <p className="text-[11px] text-emerald-700 font-medium mt-1">{totalVerified} candidates with verified artifacts</p>
+          <p className="text-[11px] text-emerald-700 font-medium mt-1">{totalVerified} verified GitHub accounts</p>
         </Card>
       </div>
 
@@ -102,9 +110,9 @@ export default function RecruiterAnalytics() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-primary text-[20px]">insights</span>
-            <h2 className="text-sm font-bold text-on-surface">End-to-End Pipeline Conversion</h2>
+            <h2 className="text-sm font-bold text-on-surface">Hiring Funnel Conversion</h2>
           </div>
-          <span className="text-xs text-on-surface-variant">Live cross-requisition metrics</span>
+          <span className="text-xs text-on-surface-variant">Across published jobs</span>
         </div>
 
         <div className="space-y-3 pt-2">
@@ -157,14 +165,14 @@ export default function RecruiterAnalytics() {
         </div>
       </Card>
 
-      {/* Two Column Grid: 4-Pillar Quality Averages + Requisition Performance */}
+      {/* Two Column Grid: Match Breakdown Averages + Job Performance */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* 4-Pillar Quality Averages */}
+        {/* Match Breakdown Averages */}
         <Card className="space-y-4 border border-outline-variant/60">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-on-surface flex items-center gap-1.5">
               <span className="material-symbols-outlined text-primary text-[18px]">equalizer</span>
-              Candidate Pool Pillar Averages
+              Average Candidate Scores
             </h2>
             <span className="text-xs text-on-surface-variant font-medium">Across all roles</span>
           </div>
@@ -172,7 +180,7 @@ export default function RecruiterAnalytics() {
           <div className="space-y-4 pt-2">
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="font-semibold text-on-surface">Skills Alignment ($S_{'{'}sk{'}'}$)</span>
+                <span className="font-semibold text-on-surface">Skills Match</span>
                 <span className="font-bold text-primary">{avgSkills}%</span>
               </div>
               <div className="w-full bg-surface-container rounded-full h-2 overflow-hidden">
@@ -182,7 +190,7 @@ export default function RecruiterAnalytics() {
 
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="font-semibold text-on-surface">Experience Fit ($S_{'{'}exp{'}'}$)</span>
+                <span className="font-semibold text-on-surface">Experience</span>
                 <span className="font-bold text-blue-700">{avgExp}%</span>
               </div>
               <div className="w-full bg-surface-container rounded-full h-2 overflow-hidden">
@@ -192,7 +200,7 @@ export default function RecruiterAnalytics() {
 
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="font-semibold text-on-surface">Projects Rigor ($S_{'{'}proj{'}'}$)</span>
+                <span className="font-semibold text-on-surface">Projects</span>
                 <span className="font-bold text-purple-700">{avgProj}%</span>
               </div>
               <div className="w-full bg-surface-container rounded-full h-2 overflow-hidden">
@@ -202,7 +210,7 @@ export default function RecruiterAnalytics() {
 
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="font-semibold text-on-surface">Proof of Work (Code/Artifacts) ($S_{'{'}pow{'}'}$)</span>
+                <span className="font-semibold text-on-surface">Code &amp; Public Work</span>
                 <span className="font-bold text-emerald-700">{avgPow}%</span>
               </div>
               <div className="w-full bg-surface-container rounded-full h-2 overflow-hidden">
@@ -212,12 +220,12 @@ export default function RecruiterAnalytics() {
           </div>
         </Card>
 
-        {/* Requisition Breakdown Table */}
+        {/* Job Breakdown Table */}
         <Card className="space-y-4 border border-outline-variant/60">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-on-surface flex items-center gap-1.5">
               <span className="material-symbols-outlined text-primary text-[18px]">table_chart</span>
-              Requisition Yield Comparison
+              Applicants by Job
             </h2>
             <Link to="/recruiter/jobs" className="text-xs font-semibold text-primary hover:underline">
               View Jobs
@@ -235,7 +243,7 @@ export default function RecruiterAnalytics() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-variant/40">
-                {jobs.map((j) => (
+                {publishedJobs.map((j) => (
                   <tr key={j.id} className="hover:bg-surface-container-low/40">
                     <td className="py-2.5 px-3 font-semibold text-on-surface truncate max-w-[180px]">
                       {j.title}

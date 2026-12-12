@@ -2,17 +2,20 @@ import { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { useUIStore } from '../../store/uiStore'
 import { useJobSeekerStore } from '../../store/jobSeekerStore'
-import { api } from '../../services/api'
 import Card from '../../components/ui/Card'
 import StatusBadge from '../../components/ui/StatusBadge'
+import { toBackendStatus, toUIStatus } from '../../utils/applicationStatus'
 
 // ─── Sub-Components ──────────────────────────────────────────────────────────
 
 function ApplicationProgressStepper({ status, appliedDate }) {
-  const isRejected = status === 'REJECTED' || status === 'Rejected'
-  const isWithdrawn = status === 'WITHDRAWN' || status === 'Withdrawn'
-  const isShortlisted = status === 'SHORTLISTED' || status === 'Shortlisted'
-  const isReviewing = status === 'REVIEWING' || status === 'Under Review' || isShortlisted
+  const uiStatus = toUIStatus(toBackendStatus(status))
+  const isRejected = uiStatus === 'Rejected'
+  const isWithdrawn = uiStatus === 'Withdrawn'
+  const isEvaluating = uiStatus === 'Evaluating'
+  const isInterviewing = uiStatus === 'Interviewing'
+  const isShortlisted = uiStatus === 'Shortlisted' || isInterviewing
+  const isReviewing = uiStatus === 'Under Review' || isShortlisted
 
   if (isWithdrawn) {
     return (
@@ -20,14 +23,14 @@ function ApplicationProgressStepper({ status, appliedDate }) {
         <div className="flex items-center gap-2">
           <span className="material-symbols-outlined text-outline text-[18px]">unpublished</span>
           <div>
-            <span className="font-bold text-on-surface">Candidacy Voluntarily Withdrawn</span>
+            <span className="font-bold text-on-surface">Application Withdrawn</span>
             <p className="text-[11px] text-secondary">
-              This application has been withdrawn from consideration. Re-applying to this requisition is permanently locked to preserve audit integrity.
+              This application has been withdrawn from consideration.
             </p>
           </div>
         </div>
         <span className="px-2.5 py-1 rounded-lg bg-surface-container text-secondary text-[11px] font-semibold shrink-0">
-          Archived
+          Withdrawn
         </span>
       </div>
     )
@@ -39,9 +42,9 @@ function ApplicationProgressStepper({ status, appliedDate }) {
         <div className="flex items-center gap-2 text-red-900">
           <span className="material-symbols-outlined text-red-600 text-[18px]">cancel</span>
           <div>
-            <span className="font-bold">Requisition Process Completed</span>
+            <span className="font-bold">Application Status: Not Selected</span>
             <p className="text-[11px] text-red-700">
-              The hiring team has selected other candidates for this requisition. Thank you for your submission.
+              The hiring team has moved forward with other candidates for this role. Thank you for your interest.
             </p>
           </div>
         </div>
@@ -53,19 +56,27 @@ function ApplicationProgressStepper({ status, appliedDate }) {
   }
 
   const steps = [
-    { label: 'Submitted', done: true, subtext: appliedDate },
-    { label: 'Under Review', done: isReviewing, current: status === 'REVIEWING' || status === 'Under Review' },
-    { label: 'Shortlisted / Screen', done: isShortlisted, current: isShortlisted },
-    { label: 'Final Decision', done: false, current: false },
+    { label: 'Submitted', done: !isEvaluating, subtext: appliedDate },
+    { label: 'Under Review', done: isReviewing, current: uiStatus === 'Under Review' },
+    { label: 'Shortlisted', done: isShortlisted, current: uiStatus === 'Shortlisted' },
+    { label: 'Interviewing', done: isInterviewing, current: isInterviewing },
   ]
+
+  const stageSummary = isEvaluating
+    ? 'Evaluating match...'
+    : isInterviewing
+    ? 'Stage 4 of 4: Interviewing'
+    : uiStatus === 'Shortlisted'
+    ? 'Stage 3 of 4: Shortlisted'
+    : uiStatus === 'Under Review'
+    ? 'Stage 2 of 4: Under Review'
+    : 'Stage 1 of 4: Application Submitted'
 
   return (
     <div className="bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-3.5 space-y-2">
       <div className="flex items-center justify-between text-[11px] font-semibold text-secondary">
-        <span>Hiring Stage Telemetry</span>
-        <span className="text-primary font-bold">
-          {isShortlisted ? 'Stage 3 of 4: Interviewing' : isReviewing ? 'Stage 2 of 4: Triage Review' : 'Stage 1 of 4: Application Filed'}
-        </span>
+        <span>Application Progress</span>
+        <span className="text-primary font-bold">{stageSummary}</span>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -128,13 +139,26 @@ export default function ApplicationsPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [activeTab, setActiveTab] = useState('ALL')
   const [withdrawingApp, setWithdrawingApp] = useState(null)
-  const [withdrawalReason, setWithdrawalReason] = useState('Accepted another offer')
+  const [withdrawalReason, setWithdrawalReason] = useState('')
   const [isSubmittingWithdrawal, setIsSubmittingWithdrawal] = useState(false)
 
   useEffect(() => {
     setPageTitle('Application Pipeline')
     fetchData()
   }, [setPageTitle, fetchData])
+
+  // Auto-poll while any application is still evaluating scores in background
+  const hasProcessingApps = applications.some(
+    (a) => (a.status || '').toUpperCase() === 'PROCESSING'
+  )
+
+  useEffect(() => {
+    if (!hasProcessingApps) return
+    const timer = setInterval(() => {
+      fetchData(true)
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [hasProcessingApps, fetchData])
 
   // Clear messages after 6s
   useEffect(() => {
@@ -148,25 +172,24 @@ export default function ApplicationsPage() {
   }, [error, successMessage, clearError, clearSuccess])
 
   // Metric counts (computed in a single pass)
-  const { totalCount, inReviewCount, shortlistedCount, withdrawnCount, rejectedCount } = useMemo(() => {
+  const { totalCount, inReviewCount, shortlistedCount, interviewingCount, withdrawnCount, rejectedCount } = useMemo(() => {
     let inReview = 0
     let shortlisted = 0
+    let interviewing = 0
     let withdrawn = 0
     let rejected = 0
 
     for (const a of applications) {
-      if (a.status === 'SHORTLISTED' || a.status === 'Shortlisted') {
+      const ui = toUIStatus(toBackendStatus(a.status))
+      if (ui === 'Interviewing') {
+        interviewing++
+      } else if (ui === 'Shortlisted') {
         shortlisted++
-      } else if (
-        a.status === 'REVIEWING' ||
-        a.status === 'APPLIED' ||
-        a.status === 'Under Review' ||
-        a.status === 'Applied'
-      ) {
+      } else if (ui === 'Under Review' || ui === 'Applied' || ui === 'Evaluating') {
         inReview++
-      } else if (a.status === 'WITHDRAWN' || a.status === 'Withdrawn') {
+      } else if (ui === 'Withdrawn') {
         withdrawn++
-      } else if (a.status === 'REJECTED' || a.status === 'Rejected') {
+      } else if (ui === 'Rejected') {
         rejected++
       }
     }
@@ -175,6 +198,7 @@ export default function ApplicationsPage() {
       totalCount: applications.length,
       inReviewCount: inReview,
       shortlistedCount: shortlisted,
+      interviewingCount: interviewing,
       withdrawnCount: withdrawn,
       rejectedCount: rejected,
     }
@@ -186,30 +210,27 @@ export default function ApplicationsPage() {
 
     return applications.filter((app) => {
       const jobTitle = (app.job?.title || 'Engineering Role').toLowerCase()
-      const company = (app.job?.company || 'HireLens Requisition').toLowerCase()
+      const company = (app.job?.company || 'HireLens').toLowerCase()
       const location = (app.job?.location || 'Remote').toLowerCase()
 
       const matchesSearch = !q || jobTitle.includes(q) || company.includes(q) || location.includes(q)
       if (!matchesSearch) return false
 
+      const ui = toUIStatus(toBackendStatus(app.status))
       if (activeTab === 'ACTIVE') {
-        return (
-          app.status === 'APPLIED' ||
-          app.status === 'REVIEWING' ||
-          app.status === 'SHORTLISTED' ||
-          app.status === 'Applied' ||
-          app.status === 'Under Review' ||
-          app.status === 'Shortlisted'
-        )
+        return ui === 'Applied' || ui === 'Evaluating' || ui === 'Under Review' || ui === 'Shortlisted' || ui === 'Interviewing'
       }
       if (activeTab === 'SHORTLISTED') {
-        return app.status === 'SHORTLISTED' || app.status === 'Shortlisted'
+        return ui === 'Shortlisted'
+      }
+      if (activeTab === 'INTERVIEWING') {
+        return ui === 'Interviewing'
       }
       if (activeTab === 'WITHDRAWN') {
-        return app.status === 'WITHDRAWN' || app.status === 'Withdrawn'
+        return ui === 'Withdrawn'
       }
       if (activeTab === 'CLOSED') {
-        return app.status === 'REJECTED' || app.status === 'Rejected'
+        return ui === 'Rejected'
       }
       return true
     })
@@ -221,21 +242,15 @@ export default function ApplicationsPage() {
 
     setIsSubmittingWithdrawal(true)
 
-    // Call store action
-    withdrawApplication({
-      applicationId: withdrawingApp.id,
-      reason: withdrawalReason,
-    })
-
-    // Sync with backend if available
     try {
-      await api.withdrawApplication(withdrawingApp.id, withdrawalReason)
-    } catch {
-      // Handled silently
+      await withdrawApplication({
+        applicationId: withdrawingApp.id,
+        reason: withdrawalReason || undefined,
+      })
+    } finally {
+      setIsSubmittingWithdrawal(false)
+      setWithdrawingApp(null)
     }
-
-    setIsSubmittingWithdrawal(false)
-    setWithdrawingApp(null)
   }
 
   return (
@@ -270,7 +285,7 @@ export default function ApplicationsPage() {
         <div>
           <h1 className="text-2xl font-bold text-on-surface tracking-tight">Application Pipeline</h1>
           <p className="text-xs text-on-surface-variant mt-1">
-            Real-time stage telemetry, 4-pillar algorithmic evaluation, and submission lifecycle tracking.
+            Track your submitted applications and interview stages in real time.
           </p>
         </div>
 
@@ -310,8 +325,8 @@ export default function ApplicationsPage() {
             <span className="material-symbols-outlined text-[20px]">verified</span>
           </div>
           <div>
-            <span className="text-[11px] font-medium text-secondary block">Shortlisted / Screen</span>
-            <span className="text-xl font-bold text-on-surface">{shortlistedCount}</span>
+            <span className="text-[11px] font-medium text-secondary block">Shortlisted & Interview</span>
+            <span className="text-xl font-bold text-on-surface">{shortlistedCount + interviewingCount}</span>
           </div>
         </Card>
 
@@ -332,8 +347,9 @@ export default function ApplicationsPage() {
         <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto no-scrollbar py-1">
           {[
             { id: 'ALL', label: 'All', count: totalCount },
-            { id: 'ACTIVE', label: 'Active Pipeline', count: inReviewCount + shortlistedCount },
+            { id: 'ACTIVE', label: 'Active Pipeline', count: inReviewCount + shortlistedCount + interviewingCount },
             { id: 'SHORTLISTED', label: 'Shortlisted', count: shortlistedCount },
+            { id: 'INTERVIEWING', label: 'Interviewing', count: interviewingCount },
             { id: 'WITHDRAWN', label: 'Withdrawn', count: withdrawnCount },
             { id: 'CLOSED', label: 'Closed', count: rejectedCount },
           ].map((tab) => (
@@ -420,8 +436,8 @@ export default function ApplicationsPage() {
         <div className="space-y-4">
           {filteredApplications.map((app) => {
             const jobId = app.job?.id || app.jobId
-            const jobTitle = app.job?.title || 'Software Engineering Requisition'
-            const companyName = app.job?.company || 'HireLens Requisition'
+            const jobTitle = app.job?.title || 'Engineering Role'
+            const companyName = app.job?.company || 'HireLens'
             const jobLocation = app.job?.location || 'Remote'
             const workMode = app.job?.workMode || 'HYBRID'
             const appliedDate = app.createdAt
@@ -432,19 +448,10 @@ export default function ApplicationsPage() {
                 })
               : 'Recent'
 
-            const uiStatus =
-              app.status === 'SHORTLISTED'
-                ? 'Shortlisted'
-                : app.status === 'REVIEWING'
-                ? 'Under Review'
-                : app.status === 'REJECTED'
-                ? 'Rejected'
-                : app.status === 'WITHDRAWN'
-                ? 'Withdrawn'
-                : 'Applied'
+            const uiStatus = toUIStatus(toBackendStatus(app.status))
 
-            const isWithdrawn = app.status === 'WITHDRAWN' || app.status === 'Withdrawn'
-            const isClosed = app.status === 'REJECTED' || app.status === 'Rejected'
+            const isWithdrawn = uiStatus === 'Withdrawn'
+            const isClosed = uiStatus === 'Rejected'
 
             // Find matching resume
             const matchedResume = resumes.find((r) => r.id === app.resumeId) || resumes[0]
@@ -488,36 +495,24 @@ export default function ApplicationsPage() {
 
                   <div className="flex items-center gap-2 shrink-0">
                     <StatusBadge status={uiStatus} />
-                    {!isWithdrawn && !isClosed && (
-                      <span
-                        className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-surface-container text-secondary flex items-center gap-1"
-                        title="Application is permanently archived in company triage queue"
-                      >
-                        <span className="material-symbols-outlined text-[12px] text-primary">lock</span>
-                        Locked Record
-                      </span>
-                    )}
                   </div>
                 </div>
 
                 {/* Visual Hiring Progression Stepper */}
                 <ApplicationProgressStepper status={app.status} appliedDate={appliedDate} />
 
-                {/* 4-Pillar Algorithmic Evaluation */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-3">
-                  <PillarScoreBar label="Skills Match" value={typeof app.skillsScore === 'number' ? app.skillsScore : 0} color="bg-primary" />
-                  <PillarScoreBar label="Experience Depth" value={typeof app.experienceScore === 'number' ? app.experienceScore : 0} color="bg-blue-600" />
-                  <PillarScoreBar label="Project Rigor" value={typeof app.projectScore === 'number' ? app.projectScore : 0} color="bg-purple-600" />
-                  <PillarScoreBar label="Proof of Work" value={typeof app.proofOfWorkScore === 'number' ? app.proofOfWorkScore : 0} color="bg-emerald-600" />
-                </div>
-
-                {/* Knockout Warning Banner if any */}
-                {app.isKnockedOut && (
-                  <div className="bg-amber-50 border border-amber-200/90 rounded-xl p-2.5 text-xs text-amber-900 flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[16px] text-amber-700">warning</span>
-                    <span>
-                      Prerequisite Qualification Flag: {app.knockedOutReasons?.[0] || 'Did not meet a mandatory requisition requirement.'}
-                    </span>
+                {/* Evaluation Breakdown */}
+                {uiStatus === 'Evaluating' ? (
+                  <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3 flex items-center gap-2.5 text-xs text-amber-900">
+                    <span className="material-symbols-outlined text-[16px] text-amber-700 animate-spin">progress_activity</span>
+                    <span className="font-medium">Calculating your match breakdown... This page will update automatically.</span>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-3">
+                    <PillarScoreBar label="Skills Match" value={typeof app.skillsScore === 'number' ? app.skillsScore : 0} color="bg-primary" />
+                    <PillarScoreBar label="Experience Depth" value={typeof app.experienceScore === 'number' ? app.experienceScore : 0} color="bg-blue-600" />
+                    <PillarScoreBar label="Project Rigor" value={typeof app.projectScore === 'number' ? app.projectScore : 0} color="bg-purple-600" />
+                    <PillarScoreBar label="Code & Projects" value={typeof app.proofOfWorkScore === 'number' ? app.proofOfWorkScore : 0} color="bg-emerald-600" />
                   </div>
                 )}
 
@@ -527,7 +522,7 @@ export default function ApplicationsPage() {
                     to={`/jobs/${jobId}`}
                     className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
                   >
-                    <span>Inspect Requisition Details</span>
+                    <span>View Job Details</span>
                     <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
                   </Link>
 
@@ -538,13 +533,13 @@ export default function ApplicationsPage() {
                         className="px-3 py-1.5 rounded-lg border border-outline-variant hover:border-red-300 hover:bg-red-50 text-secondary hover:text-red-700 font-semibold text-xs transition-colors flex items-center gap-1"
                       >
                         <span className="material-symbols-outlined text-[14px]">cancel</span>
-                        Withdraw Candidacy
+                        Withdraw Application
                       </button>
                     )}
 
                     {isWithdrawn && (
                       <span className="text-[11px] text-secondary italic">
-                        Withdrawn: {app.withdrawalReason || 'Voluntarily withdrawn'}
+                        Withdrawn: {app.withdrawalReason || 'Withdrawn by applicant'}
                       </span>
                     )}
                   </div>
@@ -564,7 +559,7 @@ export default function ApplicationsPage() {
                 <span className="material-symbols-outlined text-[24px]">warning</span>
               </div>
               <div>
-                <h3 className="text-base font-bold text-on-surface">Withdraw Candidacy</h3>
+                <h3 className="text-base font-bold text-on-surface">Withdraw Application</h3>
                 <p className="text-xs text-secondary">
                   {withdrawingApp.job?.title || 'Engineering Role'}
                 </p>
@@ -572,28 +567,29 @@ export default function ApplicationsPage() {
             </div>
 
             <p className="text-xs text-secondary leading-relaxed">
-              Are you sure you want to withdraw your candidacy? Your application will be archived and removed from the active recruiter triage queue.
+              Are you sure you want to withdraw your application? This role will be removed from your active submissions.
             </p>
 
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-900 space-y-1">
               <span className="font-bold flex items-center gap-1">
-                <span className="material-symbols-outlined text-[14px]">lock</span>
-                Permanent Requisition Lock:
+                <span className="material-symbols-outlined text-[14px]">info</span>
+                Withdrawal Notice:
               </span>
               <p>
-                To maintain algorithmic fairness and prevent adversarial ATS resume tuning, <strong className="font-bold">you will not be able to re-apply</strong> to this specific requisition.
+                Once withdrawn, <strong className="font-bold">you will not be able to re-apply</strong> for this job opening.
               </p>
             </div>
 
             <div className="space-y-1.5 pt-1">
               <label className="block text-xs font-semibold text-secondary uppercase tracking-wider">
-                Reason for Withdrawal
+                Reason for Withdrawal (Optional)
               </label>
               <select
                 value={withdrawalReason}
                 onChange={(e) => setWithdrawalReason(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-xl border border-outline-variant bg-surface-container-lowest focus:border-primary outline-hidden"
               >
+                <option value="">Prefer not to say</option>
                 <option value="Accepted another offer">Accepted another offer</option>
                 <option value="Compensation or location mismatch">Compensation or location mismatch</option>
                 <option value="Submitted incorrect resume by mistake">Submitted incorrect resume by mistake</option>

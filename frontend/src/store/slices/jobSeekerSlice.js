@@ -1,7 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit'
+import { MAX_RESUMES } from '@hirelens/contracts'
 import { api } from '../../services/api'
-
-export const MAX_RESUMES = 5
+import { logoutUser, clearAuth } from './authSlice'
 
 // Clean up legacy localStorage cache from previous offline version
 try {
@@ -17,9 +17,9 @@ export const fetchJobSeekerData = createAsyncThunk(
   async (force, { rejectWithValue }) => {
     try {
       const [jobsData, appsData, backendResumes] = await Promise.all([
-        api.getActiveJobs().catch(() => []),
-        api.getMyApplications().catch(() => []),
-        api.getResumes().catch(() => []),
+        api.getActiveJobs(),
+        api.getMyApplications(),
+        api.getResumes(),
       ])
 
       return {
@@ -60,7 +60,7 @@ export const applyToJobAsync = createAsyncThunk(
 
     if (existing) {
       return rejectWithValue(
-        'You have already applied to this company requisition. Applications are locked and cannot be resubmitted with another resume.'
+        'You have already applied to this job opening. You can only submit one application per role.'
       )
     }
 
@@ -85,6 +85,46 @@ export const withdrawApplicationAsync = createAsyncThunk(
       return { applicationId, reason }
     } catch (err) {
       return rejectWithValue(err.message || 'Failed to withdraw application')
+    }
+  }
+)
+
+export const deleteResumeAsync = createAsyncThunk(
+  'jobSeeker/deleteResumeAsync',
+  async (resumeId, { getState, rejectWithValue }) => {
+    const state = getState().jobSeeker
+    const target = state.resumes.find((r) => r.id === resumeId)
+    if (!target) {
+      return rejectWithValue('Resume not found')
+    }
+
+    const isLocked =
+      (target.appliedJobIds && target.appliedJobIds.length > 0) ||
+      state.applications.some((app) => app.resumeId === resumeId)
+
+    if (isLocked) {
+      return rejectWithValue(
+        'This resume cannot be deleted because it is used in a submitted application.'
+      )
+    }
+
+    try {
+      await api.deleteResume(resumeId)
+      return resumeId
+    } catch (err) {
+      return rejectWithValue(err.message || 'Failed to delete resume')
+    }
+  }
+)
+
+export const setPrimaryResumeAsync = createAsyncThunk(
+  'jobSeeker/setPrimaryResumeAsync',
+  async (resumeId, { rejectWithValue }) => {
+    try {
+      await api.setPrimaryResume(resumeId)
+      return resumeId
+    } catch (err) {
+      return rejectWithValue(err.message || 'Failed to set primary resume')
     }
   }
 )
@@ -131,39 +171,8 @@ export const jobSeekerSlice = createSlice({
       state.successMessage = `Resume "${newResume.title}" uploaded successfully (${state.resumes.length}/${MAX_RESUMES} slots used).`
     },
 
-    deleteResume: (state, action) => {
-      const resumeId = action.payload
-      const target = state.resumes.find((r) => r.id === resumeId)
-
-      if (!target) return
-
-      // Check if attached to any submitted application
-      const isLocked =
-        (target.appliedJobIds && target.appliedJobIds.length > 0) ||
-        state.applications.some((app) => app.resumeId === resumeId)
-
-      if (isLocked) {
-        state.error =
-          'This resume cannot be deleted because it is attached to an active submitted application. Recruiter compliance requires submission records to remain immutable.'
-        return
-      }
-
-      state.resumes = state.resumes.filter((r) => r.id !== resumeId)
-
-      // Ensure there is always a primary resume if any exist
-      if (target.isPrimary && state.resumes.length > 0) {
-        state.resumes[0].isPrimary = true
-      }
-
-      state.error = null
-      state.successMessage = `Resume deleted (${state.resumes.length}/${MAX_RESUMES} slots remaining).`
-    },
-
-    setPrimaryResume: (state, action) => {
-      const resumeId = action.payload
-      state.resumes.forEach((r) => {
-        r.isPrimary = r.id === resumeId
-      })
+    setJobSeekerError: (state, action) => {
+      state.error = action.payload
     },
 
     clearJobSeekerError: (state) => {
@@ -172,18 +181,6 @@ export const jobSeekerSlice = createSlice({
 
     clearJobSeekerSuccess: (state) => {
       state.successMessage = null
-    },
-
-    withdrawApplication: (state, action) => {
-      const { applicationId, reason } = action.payload
-      const app = state.applications.find((a) => a.id === applicationId)
-      if (app) {
-        app.status = 'WITHDRAWN'
-        app.withdrawalReason = reason || 'Candidate voluntarily withdrew candidacy'
-        app.withdrawnAt = new Date().toISOString()
-      }
-      state.successMessage =
-        'Application successfully withdrawn. Your candidacy has been archived and removed from the active triage queue.'
     },
   },
 
@@ -199,12 +196,20 @@ export const jobSeekerSlice = createSlice({
       state.activeJobs = action.payload.activeJobs
       state.applications = action.payload.applications
 
+      const applications = Array.isArray(action.payload.applications)
+        ? action.payload.applications
+        : []
+
       // If backend returns real uploaded resumes, sync them
       if (Array.isArray(action.payload.backendResumes)) {
         state.resumes = action.payload.backendResumes.map((br) => {
           const parsedSkills = Array.isArray(br.parsedData?.skills)
             ? br.parsedData.skills.map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean)
             : []
+
+          const appliedJobIds = applications
+            .filter((a) => a.resumeId === br.id)
+            .map((a) => a.jobId)
 
           return {
             id: br.id,
@@ -218,22 +223,45 @@ export const jobSeekerSlice = createSlice({
             parsedData: br.parsedData || null,
             skills: parsedSkills,
             uploadedAt: new Date(br.createdAt).toLocaleDateString(),
-            appliedJobIds: [],
+            appliedJobIds,
           }
         })
       }
-
-      // Sync appliedJobIds onto resumes based on real applications
-      const appliedJobIdsSet = new Set(action.payload.applications.map((a) => a.jobId))
-      state.resumes.forEach((r) => {
-        if (r.appliedJobIds) {
-          r.appliedJobIds = r.appliedJobIds.filter((id) => appliedJobIdsSet.has(id))
-        }
-      })
     })
     builder.addCase(fetchJobSeekerData.rejected, (state, action) => {
       state.loading = false
       state.error = action.payload || 'Failed to fetch job seeker data'
+    })
+
+    // deleteResumeAsync
+    builder.addCase(deleteResumeAsync.fulfilled, (state, action) => {
+      const resumeId = action.payload
+      const target = state.resumes.find((r) => r.id === resumeId)
+      state.resumes = state.resumes.filter((r) => r.id !== resumeId)
+
+      if (target?.isPrimary && state.resumes.length > 0) {
+        state.resumes[0].isPrimary = true
+      }
+
+      state.lastFetched = null
+      state.error = null
+      state.successMessage = `Resume deleted (${state.resumes.length}/${MAX_RESUMES} slots used).`
+    })
+    builder.addCase(deleteResumeAsync.rejected, (state, action) => {
+      state.error = action.payload || 'Failed to delete resume'
+    })
+
+    // setPrimaryResumeAsync
+    builder.addCase(setPrimaryResumeAsync.fulfilled, (state, action) => {
+      const resumeId = action.payload
+      state.resumes.forEach((r) => {
+        r.isPrimary = r.id === resumeId
+      })
+      state.lastFetched = null
+      state.error = null
+    })
+    builder.addCase(setPrimaryResumeAsync.rejected, (state, action) => {
+      state.error = action.payload || 'Failed to set primary resume'
     })
 
     // withdrawApplicationAsync
@@ -242,11 +270,11 @@ export const jobSeekerSlice = createSlice({
       const app = state.applications.find((a) => a.id === applicationId)
       if (app) {
         app.status = 'WITHDRAWN'
-        app.withdrawalReason = reason || 'Candidate voluntarily withdrew candidacy'
+        app.withdrawalReason = reason || 'Withdrawn by applicant'
         app.withdrawnAt = new Date().toISOString()
       }
       state.successMessage =
-        'Application successfully withdrawn. Your candidacy has been archived.'
+        'Application withdrawn.'
     })
     builder.addCase(withdrawApplicationAsync.rejected, (state, action) => {
       state.error = action.payload || 'Failed to withdraw application'
@@ -275,22 +303,24 @@ export const jobSeekerSlice = createSlice({
       }
 
       state.successMessage =
-        'Application successfully submitted and locked! Recruiters now have your dossier in their active triage queue.'
+        'Application submitted! Your profile is now with the hiring team for review.'
     })
     builder.addCase(applyToJobAsync.rejected, (state, action) => {
       state.applyingJobId = null
       state.error = action.payload || 'Failed to apply'
     })
+
+    // Clear job seeker cache on logout
+    builder.addCase(logoutUser.pending, () => initialState)
+    builder.addCase(clearAuth, () => initialState)
   },
 })
 
 export const {
   addResume,
-  deleteResume,
-  setPrimaryResume,
+  setJobSeekerError,
   clearJobSeekerError,
   clearJobSeekerSuccess,
-  withdrawApplication,
 } = jobSeekerSlice.actions
 
 export default jobSeekerSlice.reducer

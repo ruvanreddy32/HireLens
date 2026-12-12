@@ -2,34 +2,19 @@
 
 HireLens is a technical hiring platform that parses resumes and ranks applicants against job requirements. A NestJS API queues resume processing with BullMQ, and FastAPI evaluates candidates across skills, experience, projects, and proof of work. Recruiters can adjust how much each category contributes to the ranking.
 
-## Demo
+## Design and documentation
 
-Run the [local walkthrough](#try-the-workflow) to post a job, submit a PDF resume, and review the resulting evaluation as a recruiter.
+- [Product and interface design](docs/designs.md) describes the job seeker and recruiter workflows and how evaluation evidence is presented.
+- [Design decisions](docs/DesignDecisions.md) explains the choices behind scoring, background processing, and ranking.
+- [System architecture](docs/ARCHITECTURE.md) covers how resumes are processed, where evaluations are stored, and how failed jobs are handled.
 
-## Architecture
-
-![HireLens architecture showing the web app, NestJS API and worker, Redis-backed queue, PostgreSQL, resume storage, and FastAPI](docs/assets/hirelens-architecture.svg)
-
-React calls the NestJS API. The API and its BullMQ worker run in the same NestJS application. Redis backs the job queues, PostgreSQL stores application state and evaluations, and PDFs live in S3 or local storage(if S3 is not configured). A separate FastAPI service parses resumes, scores applications, and reweights saved scores.
-
-## How an application is processed
-
-1. A job seeker applies with a new PDF or a resume they already uploaded. The API saves the application in `PROCESSING` and queues a `score-application` job.
-2. The worker reuses a usable saved parse when available. Otherwise it reads the PDF and calls FastAPI to parse it. It then sends the parsed resume and job requirements to FastAPI for scoring.
-3. The worker saves the four scores and their evidence, then changes the application to `APPLIED` if it is still in `PROCESSING`.
-4. When the recruiter opens **Candidate Review**, the API applies the job's weights to the saved evaluations. Provisional evaluations remain visible for review without a rank.
-
-## Design decisions
-
-- **Queue parsing and scoring.** The API returns the application after saving it and enqueueing the job, so the request can finish while the worker processes the PDF. The UI needs to represent the `PROCESSING` state, and the backend needs a way to retry failures.
-- **Replay failed jobs with state checks.** The worker uses exponential backoff and sends terminal failures to a dead-letter queue (DLQ). Admin replay checks the record's current status before requeueing. The worker also checks the status when writing results, so an application withdrawn during processing stays withdrawn.
-- **Store scores and calculate ranks on read.** FastAPI reweights the saved category scores when a recruiter opens the ranking. This lets recruiters tune weights without processing the PDFs again, at the cost of a FastAPI call on the ranking read path.
-
-See the [design decisions log](docs/DesignDecisions.md) for more context.
+![HireLens architecture showing the web app, NestJS API and worker, Redis-backed queue, PostgreSQL, resume storage, and FastAPI](docs/assets/diagrams/hirelens-architecture.svg)
 
 ## Run locally
 
-Use Node.js 24, Python 3.10 or newer, and Docker with Compose. Run the following from the repository root unless a command changes directories.
+Follow the setup below, then [post a job, submit a resume, and review the evaluation](#try-the-workflow).
+
+You’ll need Node.js 24, Python 3.10 or newer, and Docker with Compose. Start in the repository root. Local setup uses PostgreSQL on `5433`, Redis on `6379`, FastAPI on `8000`, NestJS on `3000`, and Vite on `5173`.
 
 ### 1. Install dependencies and start infrastructure
 
@@ -39,7 +24,7 @@ npm run build:contracts
 docker compose up -d --wait
 ```
 
-Create `backend/.env` with the local Compose settings. Choose two distinct values for the JWT secrets.
+Create `backend/.env` with the local Compose settings. Replace each JWT placeholder with a distinct local secret.
 
 ```dotenv
 DATABASE_URL=postgresql://postgres:password@localhost:5433/Hirelens
@@ -64,11 +49,11 @@ python -m pip install -r ml/requirements.txt
 python -m uvicorn ml.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open [FastAPI health](http://127.0.0.1:8000/health) and look for `"status": "healthy"`. The [FastAPI reference](http://127.0.0.1:8000/docs) lists the parsing, scoring, and ranking request schemas.
+The [FastAPI health endpoint](http://127.0.0.1:8000/health) should return `"status": "healthy"`. The [FastAPI reference](http://127.0.0.1:8000/docs) describes the parsing, scoring, and reweighting endpoints.
 
 ### 3. Start NestJS
 
-In a second terminal, run these commands against the local database.
+In a second terminal, start at the repository root. Apply the checked-in migrations to the local database and generate the Prisma client before starting NestJS.
 
 ```sh
 cd backend
@@ -85,31 +70,26 @@ In a third terminal, run this command from the repository root.
 npm run dev --workspace=frontend
 ```
 
-Open [HireLens locally](http://localhost:5173). The local flow uses disk storage and can run without GitHub OAuth or Groq. To enable Groq-assisted extraction, set `GROQ_API_KEY` in a root `.env` before starting FastAPI.
+Open [HireLens locally](http://localhost:5173). This setup uses disk storage and can run without GitHub OAuth or Groq. To enable Groq-assisted extraction, set `GROQ_API_KEY` in a root `.env` before starting FastAPI.
 
 ### Try the workflow
 
 1. Create a recruiter account and publish an active job with a few required skills.
-2. Open a private browser window, create a job seeker account, and apply to the job with a PDF resume.
-3. Refresh the job seeker's application list until the application leaves `PROCESSING`. Back in the recruiter window, open **Candidate Review** for the job and inspect the evaluation. If a scoring section failed, the evaluation may appear as provisional.
+2. Open a private browser window, create a job seeker account, and apply with a text-based PDF resume under 5 MB.
+3. Refresh the job seeker's application list until the application leaves `PROCESSING`. Return to the recruiter window and open **Candidate Review** for the job. A complete evaluation can appear in the ranking. A provisional evaluation stays visible for review without a rank.
+4. Try a different ranking preset in **Candidate Review**. The ranking uses the saved category scores, so you can change the weights without uploading the resume again.
 
-## Tests and benchmarks
+The walkthrough uses accounts you create in the app. The optional `backend/seed.js` script resets data in the configured database before creating demo records. Use it only with a disposable local database.
 
-From the repository root, with the Node and Python dependencies installed, run the suites below.
+### If setup stalls
 
-```sh
-npm run build:contracts
-npm run test:contracts
-npm run test:backend
-python -m pytest
-```
+| Symptom | What to check |
+| --- | --- |
+| Prisma cannot connect | Run `docker compose ps` from the repository root and check that the host port in `backend/.env` is `5433`. |
+| `@hirelens/contracts` cannot be resolved | Run `npm ci` and then `npm run build:contracts` from the repository root. |
+| An application stays in `PROCESSING` or scoring fails | Check the NestJS logs, confirm Redis is running with `docker compose ps`, and check the [FastAPI health endpoint](http://127.0.0.1:8000/health). |
 
-Run the frontend ranking tests from the frontend workspace so Vite resolves imports from the frontend root.
-
-```sh
-cd frontend
-node --test tests/ranking.test.js
-```
+## Load testing
 
 The [k6 load test guide](tests/k6/README.md) lists the local workloads, commands, and previously recorded results.
 

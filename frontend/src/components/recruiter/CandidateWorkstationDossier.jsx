@@ -1,14 +1,18 @@
+import { evaluationLabel } from '../../utils/scoring'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import Card from '../ui/Card'
 import StatusBadge from '../ui/StatusBadge'
 import RadialGauge from '../ui/RadialGauge'
+import ResumePdfButton from '../ui/ResumePdfButton'
+import CandidateContactLinks from './candidate-review/CandidateContactLinks'
+import CandidateSkillsAlignmentCard from './candidate-review/CandidateSkillsAlignmentCard'
+import CandidateVerificationCard from './candidate-review/CandidateVerificationCard'
+import { canTransitionUIStatus, isTerminalOrLockedStatus } from '../../utils/applicationStatus'
 
 export default function CandidateWorkstationDossier({
   candidate,
-  job,
   onUpdateStatus,
-  onToggleBookmark,
   onAddNote,
   onToggleCompare,
   isComparing,
@@ -28,7 +32,7 @@ export default function CandidateWorkstationDossier({
         <div>
           <span className="material-symbols-outlined text-[48px] text-outline mb-2">person_search</span>
           <h3 className="text-base font-bold text-on-surface">No candidate selected</h3>
-          <p className="text-xs text-secondary mt-1">Select a candidate from the queue on the left to inspect their dossier.</p>
+          <p className="text-xs text-secondary mt-1">Select a candidate from the list on the left to review their profile.</p>
         </div>
       </Card>
     )
@@ -37,13 +41,46 @@ export default function CandidateWorkstationDossier({
   const handleAddNote = (e) => {
     e.preventDefault()
     if (!noteText.trim()) return
-    onAddNote(candidate.id, noteText.trim(), 'Alex Morgan')
+    onAddNote(candidate.id, noteText.trim())
     setNoteText('')
   }
 
-  const isShortlisted = candidate.status === 'Shortlisted'
-  const isInterviewing = candidate.status === 'Interviewing' || candidate.status === 'Under Review'
-  const isRejected = candidate.status === 'Rejected'
+  const isLocked = isTerminalOrLockedStatus(candidate.status)
+
+  const stageActions = [
+    {
+      status: 'Under Review',
+      label: 'Under Review',
+      activeLabel: 'Under Review',
+      icon: 'visibility',
+      activeClass: 'bg-amber-600 text-white shadow-amber-700/20 ring-2 ring-amber-500/20',
+      idleClass: 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/90',
+    },
+    {
+      status: 'Shortlisted',
+      label: 'Shortlist',
+      activeLabel: 'Shortlisted',
+      icon: 'check_circle',
+      activeClass: 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-emerald-700/25 ring-2 ring-emerald-500/20',
+      idleClass: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/90',
+    },
+    {
+      status: 'Interviewing',
+      label: 'Interview',
+      activeLabel: 'Interviewing',
+      icon: 'record_voice_over',
+      activeClass: 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-purple-700/25 ring-2 ring-purple-500/20',
+      idleClass: 'bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200/90',
+    },
+    {
+      status: 'Rejected',
+      label: 'Reject',
+      activeLabel: 'Rejected',
+      icon: 'close',
+      activeClass: 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-red-700/25 ring-2 ring-red-500/20',
+      idleClass: 'bg-red-50 hover:bg-red-100 text-red-800 border border-red-200/90',
+    },
+  ]
 
   return (
     <div className="space-y-4">
@@ -53,7 +90,7 @@ export default function CandidateWorkstationDossier({
         <div className="flex items-center justify-between pb-3 border-b border-outline-variant/50 gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-xs font-bold text-secondary uppercase tracking-wider">
-              Dossier #{candidate.rank || currentIndex + 1}
+              Candidate Profile{candidate.rank != null && ` #${candidate.rank}`}
             </span>
             <span className="text-xs text-on-surface-variant">•</span>
             <span className="text-xs text-on-surface-variant font-medium">
@@ -105,12 +142,32 @@ export default function CandidateWorkstationDossier({
                 <h2 className="text-lg font-bold text-on-surface tracking-tight truncate">
                   {candidate.name}
                 </h2>
-                {candidate.isKnockedOut && (
-                  <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-[10px] font-bold border border-red-200 flex items-center gap-1">
-                    <span className="material-symbols-outlined text-[12px]">block</span>
-                    Knocked Out
-                  </span>
-                )}
+                {(() => {
+                  const gh =
+                    candidate.github_telemetry ||
+                    candidate.githubProfile ||
+                    candidate.parsedInfo?.github_telemetry
+                  if (!gh?.verified) return null
+                  const ghHref =
+                    gh.profile_url ||
+                    (gh.github_username ? `https://github.com/${gh.github_username}` : null)
+                  if (!ghHref) return null
+                  return (
+                    <a
+                      href={ghHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                      title="Verified GitHub Account"
+                    >
+                      <span className="material-symbols-outlined text-[13px]" style={{ fontVariationSettings: "'FILL' 1" }}>
+                        verified
+                      </span>
+                      <span>Verified GitHub{gh.github_username ? ` (@${gh.github_username})` : ''}</span>
+                      <span className="material-symbols-outlined text-[11px] text-emerald-600">open_in_new</span>
+                    </a>
+                  )
+                })()}
               </div>
 
               <p className="text-xs font-semibold text-secondary">
@@ -127,26 +184,19 @@ export default function CandidateWorkstationDossier({
                   <span className="material-symbols-outlined text-[14px]">schedule</span>
                   {candidate.yearsExp} yrs exp
                 </span>
-                {candidate.phone && (
-                  <>
-                    <span>•</span>
-                    <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[14px]">call</span>
-                      {candidate.phone}
-                    </span>
-                  </>
-                )}
+              </div>
+
+              <div className="pt-1">
+                <CandidateContactLinks candidate={candidate} />
               </div>
             </div>
           </div>
 
           {/* Radial Score Gauge */}
           <div className="flex items-center sm:flex-col items-end sm:items-center gap-3 sm:gap-1 shrink-0 bg-surface-container-low sm:bg-transparent p-2 sm:p-0 rounded-xl">
-            <RadialGauge
-              score={candidate.overallScore}
-              size="md"
-              color="text-primary"
-            />
+            {candidate.overallScore === null ? <span>{evaluationLabel(candidate.evaluationStatus)}</span> :
+              <RadialGauge score={candidate.overallScore} size="md" color="text-primary" />}
+            {candidate.failedSections?.length > 0 && <span className="text-xs">Incomplete: {candidate.failedSections.join(', ')}</span>}
             <div className="text-right sm:text-center">
               <span className="text-[11px] font-bold block text-on-surface">
                 Match Score
@@ -158,83 +208,55 @@ export default function CandidateWorkstationDossier({
           </div>
         </div>
 
-        {/* 1-Click Action Bar */}
+        {/* Forward-Only Pipeline Action Bar */}
         <div className="pt-2 flex flex-wrap items-center justify-between gap-2.5 border-t border-outline-variant/60">
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Quick Shortlist Button */}
-            <button
-              onClick={() => onUpdateStatus(candidate.id, 'Shortlisted')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-subtle ${
-                isShortlisted
-                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-emerald-700/25 ring-2 ring-emerald-500/20'
-                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/90'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[16px]">
-                {isShortlisted ? 'check_circle' : 'check'}
+            {stageActions.map((action) => {
+              const isCurrent = candidate.status === action.status
+              const canMove = !isLocked && canTransitionUIStatus(candidate.status, action.status)
+              const isDisabled = isCurrent || !canMove
+
+              return (
+                <button
+                  key={action.status}
+                  type="button"
+                  disabled={isDisabled}
+                  onClick={() => canMove && onUpdateStatus(candidate.id, action.status)}
+                  title={
+                    isCurrent
+                      ? `Current stage: ${action.activeLabel}`
+                      : isLocked
+                      ? `Application is ${candidate.status} and cannot be changed`
+                      : canMove
+                      ? `Move candidate to ${action.activeLabel}`
+                      : 'Cannot move backward to an earlier stage'
+                  }
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-subtle ${
+                    isCurrent
+                      ? `${action.activeClass} cursor-default`
+                      : canMove
+                      ? `${action.idleClass} cursor-pointer`
+                      : 'bg-surface-container text-outline border border-outline-variant/50 opacity-50 cursor-not-allowed shadow-none'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]">{action.icon}</span>
+                  <span>{isCurrent ? action.activeLabel : action.label}</span>
+                </button>
+              )
+            })}
+            {candidate.status === 'Withdrawn' && (
+              <span className="text-[11px] font-semibold text-secondary bg-surface-container px-2.5 py-1 rounded-lg border border-outline-variant/60">
+                Withdrawn by candidate
               </span>
-              <span>{isShortlisted ? 'Shortlisted' : 'Shortlist'}</span>
-            </button>
-
-            {/* Quick Move to Interview */}
-            <button
-              onClick={() => onUpdateStatus(candidate.id, 'Under Review')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-subtle ${
-                isInterviewing
-                  ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-purple-700/25 ring-2 ring-purple-500/20'
-                  : 'bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200/90'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[16px]">record_voice_over</span>
-              <span>{isInterviewing ? 'In Interview' : 'Interview'}</span>
-            </button>
-
-            {/* Quick Reject Button */}
-            <button
-              onClick={() => onUpdateStatus(candidate.id, 'Rejected')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-subtle ${
-                isRejected
-                  ? 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-red-700/25 ring-2 ring-red-500/20'
-                  : 'bg-red-50 hover:bg-red-100 text-red-800 border border-red-200/90'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[16px]">close</span>
-              <span>{isRejected ? 'Rejected' : 'Reject'}</span>
-            </button>
-
-            {/* Status Dropdown */}
-            <select
-              value={candidate.status}
-              onChange={(e) => onUpdateStatus(candidate.id, e.target.value)}
-              className="bg-surface-container-low border border-outline-variant/80 text-on-surface rounded-xl px-3 py-1.5 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-primary/30"
-            >
-              <option value="Applied">Applied</option>
-              <option value="Under Review">Under Review</option>
-              <option value="Shortlisted">Shortlisted</option>
-              <option value="Interviewing">Interviewing</option>
-              <option value="Rejected">Rejected</option>
-            </select>
+            )}
+            {candidate.status === 'Evaluating' && (
+              <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
+                Evaluating resume match...
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
-            {/* Bookmark button */}
-            <button
-              onClick={() => onToggleBookmark(candidate.id)}
-              className={`p-1.5 rounded-xl border transition-all ${
-                candidate.isBookmarked
-                  ? 'bg-amber-50 text-amber-700 border-amber-300 shadow-subtle'
-                  : 'border-outline-variant/70 hover:bg-surface-container-low text-secondary'
-              }`}
-              title={candidate.isBookmarked ? 'Bookmarked' : 'Bookmark candidate'}
-            >
-              <span
-                className="material-symbols-outlined text-[18px]"
-                style={{ fontVariationSettings: candidate.isBookmarked ? "'FILL' 1" : "'FILL' 0" }}
-              >
-                bookmark
-              </span>
-            </button>
-
             {/* Compare toggle */}
             <button
               onClick={() => onToggleCompare(candidate.id)}
@@ -249,17 +271,7 @@ export default function CandidateWorkstationDossier({
               <span>{isComparing ? 'Comparing' : 'Compare'}</span>
             </button>
 
-            {/* View Original Resume PDF Button */}
-            <a
-              href={`http://localhost:3000/jobs/${job?.id || candidate.jobId}/applications/${candidate.id}/resume`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-2.5 py-1.5 rounded-xl border border-outline-variant/70 text-xs font-semibold text-secondary hover:text-primary hover:bg-surface-container-low transition-colors flex items-center gap-1.5"
-              title="Open original submitted PDF resume in browser tab"
-            >
-              <span className="material-symbols-outlined text-[16px] text-red-500">picture_as_pdf</span>
-              <span className="hidden sm:inline">View PDF</span>
-            </a>
+            <ResumePdfButton key={candidate.id} jobId={candidate.jobId} applicationId={candidate.id} />
 
             {/* Full Analysis Page Link */}
             <Link
@@ -299,39 +311,20 @@ export default function CandidateWorkstationDossier({
           </div>
 
           <div className="bg-gradient-to-b from-white to-emerald-50/40 p-2.5 rounded-xl text-center border border-emerald-100 shadow-subtle">
-            <span className="text-[10px] text-secondary font-bold block uppercase tracking-wider">Proof of Work</span>
+            <span className="text-[10px] text-secondary font-bold block uppercase tracking-wider">Code & Projects</span>
             <span className="text-base font-bold text-emerald-700">{candidate.pillarScores?.proof_of_work || 0}%</span>
             <div className="w-full bg-surface-container rounded-full h-1.5 mt-1.5 overflow-hidden">
               <div className="bg-emerald-600 h-full rounded-full transition-all duration-300" style={{ width: `${candidate.pillarScores?.proof_of_work || 0}%` }} />
             </div>
           </div>
         </div>
-
-        {/* Knockout Criteria Trigger Banner */}
-        {candidate.isKnockedOut && (
-          <div className="bg-red-50 border border-red-200 p-3 rounded-xl flex items-start gap-2.5 text-xs text-red-900 shadow-subtle">
-            <span className="material-symbols-outlined text-[18px] text-red-600 mt-0.5 shrink-0">
-              report
-            </span>
-            <div>
-              <p className="font-bold text-red-900">Knockout Criteria Disqualification:</p>
-              <ul className="list-disc list-inside mt-1 space-y-0.5 text-red-800 text-[11px]">
-                {candidate.knockoutReasons && candidate.knockoutReasons.length > 0 ? (
-                  candidate.knockoutReasons.map((reason, idx) => <li key={idx}>{reason}</li>)
-                ) : (
-                  <li>Candidate fell below minimum mandatory prerequisites for this requisition.</li>
-                )}
-              </ul>
-            </div>
-          </div>
-        )}
       </Card>
 
-      {/* Dossier Tabs Header */}
+      {/* Candidate Profile Tabs */}
       <div className="flex items-center gap-1 border-b border-outline-variant/80 overflow-x-auto">
         {[
-          { key: 'ai_signal', label: 'AI Signal & Skills', icon: 'auto_awesome' },
-          { key: 'proof_of_work', label: 'Proof of Work & Repos', icon: 'verified' },
+          { key: 'ai_signal', label: 'Match Highlights & Skills', icon: 'auto_awesome' },
+          { key: 'proof_of_work', label: 'Code & Repositories', icon: 'verified' },
           { key: 'experience', label: 'Experience History', icon: 'work_history' },
           { key: 'notes', label: `Recruiter Notes (${candidate.notes?.length || 0})`, icon: 'edit_note' },
         ].map((tab) => (
@@ -359,26 +352,26 @@ export default function CandidateWorkstationDossier({
               <span className="material-symbols-outlined text-primary text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>
                 psychology
               </span>
-              <h3 className="text-sm font-bold text-on-surface">Algorithmic Match Evaluation</h3>
+              <h3 className="text-sm font-bold text-on-surface">Match Summary</h3>
             </div>
 
             <div className="space-y-2.5 text-xs">
               <div className="bg-surface-container-low p-3 rounded-lg border border-outline-variant/40">
-                <span className="font-bold text-secondary uppercase text-[10px] block mb-1">What Happened</span>
+                <span className="font-bold text-secondary uppercase text-[10px] block mb-1">Overview</span>
                 <p className="text-on-surface leading-relaxed">
                   {candidate.aiSummary?.whatHappened || 'Evaluated against job prerequisites based on verified resume and experience signals.'}
                 </p>
               </div>
 
               <div className="bg-surface-container-low p-3 rounded-lg border border-outline-variant/40">
-                <span className="font-bold text-secondary uppercase text-[10px] block mb-1">Algorithmic Rationale (Why Matched)</span>
+                <span className="font-bold text-secondary uppercase text-[10px] block mb-1">Matching Strengths</span>
                 <p className="text-on-surface leading-relaxed">
                   {candidate.aiSummary?.why || 'Demonstrates strong alignment with core tech stack requirements and verified code execution.'}
                 </p>
               </div>
 
               <div className="bg-surface-container-low p-3 rounded-lg border border-outline-variant/40">
-                <span className="font-bold text-secondary uppercase text-[10px] block mb-1">What It Means For This Role</span>
+                <span className="font-bold text-secondary uppercase text-[10px] block mb-1">Role Alignment</span>
                 <p className="text-on-surface leading-relaxed">
                   {candidate.aiSummary?.whatItMeans || 'Candidate possesses relevant competencies to contribute with minimal onboarding lag.'}
                 </p>
@@ -388,148 +381,13 @@ export default function CandidateWorkstationDossier({
           </Card>
 
           {/* Skills Breakdown Card */}
-          <Card className="border border-outline-variant/60 space-y-3">
-            <h3 className="text-sm font-bold text-on-surface">Skill Alignment Matrix</h3>
-
-            {/* Matched Skills */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
-                <span className="material-symbols-outlined text-[14px]">check_circle</span>
-                Matched Required Skills ({candidate.matchedSkills?.length || 0})
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {(candidate.matchedSkills || []).map((skill) => (
-                  <span key={skill} className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 text-xs font-semibold border border-emerald-200">
-                    {skill}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Bonus Skills */}
-            {candidate.bonusSkills && candidate.bonusSkills.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                <span className="text-[11px] font-bold text-purple-700 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px]">stars</span>
-                  Bonus & Preferred Skills ({candidate.bonusSkills.length})
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {candidate.bonusSkills.map((skill) => (
-                    <span key={skill} className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 text-xs font-semibold border border-purple-200">
-                      +{skill}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Missing Skills */}
-            {candidate.missingSkills && candidate.missingSkills.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                <span className="text-[11px] font-bold text-amber-700 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px]">warning</span>
-                  Missing Stack Prerequisites ({candidate.missingSkills.length})
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {candidate.missingSkills.map((skill) => (
-                    <span key={skill} className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 text-xs font-semibold border border-amber-200 line-through opacity-80">
-                      {skill}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </Card>
+          <CandidateSkillsAlignmentCard candidate={candidate} />
         </div>
       )}
 
-      {/* Tab 2: Proof of Work & Repos */}
+      {/* Tab 2: Code & Repositories (Unified GitHub & Project Verification) */}
       {activeTab === 'proof_of_work' && (
-        <div className="space-y-4">
-          <Card className="border border-outline-variant/60 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-emerald-600 text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>
-                  verified
-                </span>
-                <h3 className="text-sm font-bold text-on-surface">Verified Proof of Work & Artifacts</h3>
-              </div>
-              <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                PoW Score: {candidate.pillarScores?.proof_of_work || 0}%
-              </span>
-            </div>
-
-            {/* PoW Sub-Scores */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="bg-surface-container-low p-2 rounded-lg text-center border border-outline-variant/40">
-                <span className="text-[10px] text-on-surface-variant block font-medium">Code Repos</span>
-                <span className="text-sm font-bold text-on-surface">{candidate.proofOfWorkDetails?.codeRepos ?? 0}%</span>
-              </div>
-              <div className="bg-surface-container-low p-2 rounded-lg text-center border border-outline-variant/40">
-                <span className="text-[10px] text-on-surface-variant block font-medium">Live Deployments</span>
-                <span className="text-sm font-bold text-on-surface">{candidate.proofOfWorkDetails?.liveDeployments ?? 0}%</span>
-              </div>
-              <div className="bg-surface-container-low p-2 rounded-lg text-center border border-outline-variant/40">
-                <span className="text-[10px] text-on-surface-variant block font-medium">Problem Solving</span>
-                <span className="text-sm font-bold text-on-surface">{candidate.proofOfWorkDetails?.problemSolving ?? 0}%</span>
-              </div>
-              <div className="bg-surface-container-low p-2 rounded-lg text-center border border-outline-variant/40">
-                <span className="text-[10px] text-on-surface-variant block font-medium">Hackathons</span>
-                <span className="text-sm font-bold text-on-surface">{candidate.proofOfWorkDetails?.hackathons ?? 0}%</span>
-              </div>
-            </div>
-
-            {/* Verified Repos & Links */}
-            <div className="space-y-2 pt-2">
-              <span className="text-xs font-bold text-on-surface block">Audited Repositories & Deliverables:</span>
-              {candidate.proofOfWorkDetails?.verifiedLinks && candidate.proofOfWorkDetails.verifiedLinks.length > 0 ? (
-                candidate.proofOfWorkDetails.verifiedLinks.map((link, idx) => (
-                  <a
-                    key={idx}
-                    href={link.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center justify-between p-3 rounded-lg bg-surface-container-low hover:bg-surface-container border border-outline-variant/50 transition-colors text-xs group"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="material-symbols-outlined text-primary text-[18px] shrink-0" style={{ fontVariationSettings: "'FILL' 1" }}>
-                        verified
-                      </span>
-                      <span className="font-semibold text-on-surface group-hover:text-primary transition-colors truncate">
-                        {link.label}
-                      </span>
-                    </div>
-                    <span className="material-symbols-outlined text-[16px] text-outline group-hover:text-primary shrink-0">
-                      arrow_outward
-                    </span>
-                  </a>
-                ))
-              ) : (
-                <div className="p-4 rounded-lg bg-surface-container-low text-center text-xs text-on-surface-variant">
-                  No verified public links submitted with application.
-                </div>
-              )}
-            </div>
-
-            {/* Hackathon Wins */}
-            {candidate.proofOfWorkDetails?.hackathonWins && candidate.proofOfWorkDetails.hackathonWins.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-outline-variant/40">
-                <span className="text-xs font-bold text-on-surface flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-amber-600 text-[16px]">emoji_events</span>
-                  Recognitions & Hackathon Wins
-                </span>
-                <div className="space-y-1">
-                  {candidate.proofOfWorkDetails.hackathonWins.map((win, idx) => (
-                    <div key={idx} className="p-2 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-medium flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                      <span>{win}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </Card>
-        </div>
+        <CandidateVerificationCard candidate={candidate} />
       )}
 
       {/* Tab 3: Experience History */}

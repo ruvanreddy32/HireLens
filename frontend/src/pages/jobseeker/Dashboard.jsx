@@ -3,16 +3,17 @@ import { Link } from 'react-router-dom'
 import { useAuthStore } from '../../store/authStore'
 import { useUIStore } from '../../store/uiStore'
 import { useJobSeekerStore } from '../../store/jobSeekerStore'
-import { calculateVariantMatch, calculateMarketSkillCoverage } from '../../utils/matchCalculator'
+import { calculateMarketSkillCoverage } from '../../utils/skillsCoverage'
+import { formatSalaryRange, formatWorkMode, formatEmploymentType, getInitials } from '../../utils/format'
 
 import Card from '../../components/ui/Card'
 import SectionHeader from '../../components/ui/SectionHeader'
-import ScoreBadge from '../../components/ui/ScoreBadge'
+import RelevanceBadge from '../../components/ui/RelevanceBadge'
 import StatusBadge from '../../components/ui/StatusBadge'
 
 // ─── Sub-components ───────────────────────────────────────────────
 
-function WelcomeHero({ user }) {
+function WelcomeHero({ user, activeAppCount }) {
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
   const firstName = user?.name ? user.name.split(' ')[0] : 'Job Seeker'
@@ -22,27 +23,21 @@ function WelcomeHero({ user }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="w-12 h-12 rounded-2xl bg-primary text-on-primary font-bold text-base flex items-center justify-center shadow-subtle shrink-0">
-            {user?.name
-              ? user.name
-                  .split(' ')
-                  .map((n) => n[0])
-                  .join('')
-                  .slice(0, 2)
-                  .toUpperCase()
-              : 'JS'}
+            {getInitials(user?.name, 'JS')}
           </div>
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-xl font-bold text-on-surface tracking-tight">
                 {greeting}, {firstName}
               </h1>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Active Job Search
-              </span>
+              {activeAppCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-primary border border-blue-200/80">
+                  {activeAppCount} Active {activeAppCount === 1 ? 'Application' : 'Applications'}
+                </span>
+              )}
             </div>
             <p className="text-xs text-on-surface-variant mt-0.5">
-              Live requisition telemetry synced • Here are your top algorithmic matches and pipeline updates.
+              Here are your top matching jobs and application updates.
             </p>
           </div>
         </div>
@@ -73,28 +68,33 @@ function KpiStatsStrip({ stats }) {
     {
       label: 'Active Applications',
       value: stats.activeApplications,
-      subtext: stats.activeApplications > 0 ? 'Live in triage pipeline' : 'No submitted applications',
+      subtext: stats.activeApplications > 0 ? 'In active hiring pipeline' : 'No active applications',
       icon: 'send',
       iconBg: 'bg-blue-50 text-primary',
     },
     {
-      label: 'High-Match Requisitions',
+      label: 'Open Jobs',
       value: stats.jobMatches,
-      subtext: `${stats.jobMatches} roles ready to apply`,
+      subtext: `${stats.jobMatches} open ${stats.jobMatches === 1 ? 'role' : 'roles'} available`,
       icon: 'auto_awesome',
       iconBg: 'bg-emerald-50 text-emerald-600',
     },
     {
-      label: 'In Review / Pipeline',
+      label: 'In Review & Interview',
       value: stats.inReviewCount,
-      subtext: stats.inReviewCount > 0 ? 'Recruiter evaluation active' : 'Waiting for triage review',
+      subtext:
+        stats.inReviewCount > 0
+          ? 'Being reviewed or interviewed'
+          : stats.activeApplications > 0
+          ? 'Submitted, awaiting review'
+          : 'No active applications',
       icon: 'hourglass_top',
       iconBg: 'bg-amber-50 text-amber-700',
     },
     {
-      label: 'Top Role Alignment',
-      value: `${stats.topMatchScore}`,
-      subtext: stats.topMatchRole ? `Fit: ${stats.topMatchRole}` : 'Highest algorithmic match',
+      label: 'Relevant Jobs',
+      value: stats.relevantJobsCount,
+      subtext: stats.relevantSubtext,
       icon: 'verified',
       iconBg: 'bg-indigo-50 text-indigo-700',
     },
@@ -123,12 +123,16 @@ function KpiStatsStrip({ stats }) {
   )
 }
 
-function MatchedRolesSection({ jobs, totalMatches }) {
+function MatchedRolesSection({ jobs, totalMatches, hasPrimaryCompletedResume, primaryResumeTitle }) {
   return (
     <div className="space-y-3.5">
       <SectionHeader
-        title="Top Matched Opportunities"
-        subtitle="Ranked by semantic match against your primary resume variant"
+        title="Top Relevant Opportunities"
+        subtitle={
+          hasPrimaryCompletedResume
+            ? `Top ${Math.min(5, jobs.length || 5)} roles relevant to your primary resume${primaryResumeTitle ? ` (${primaryResumeTitle})` : ''}`
+            : 'Upload and parse a primary resume to see relevant roles here'
+        }
         right={
           <Link
             to="/jobs"
@@ -141,14 +145,38 @@ function MatchedRolesSection({ jobs, totalMatches }) {
       />
 
       {jobs.length === 0 ? (
-        <Card className="text-center py-10 text-on-surface-variant border border-outline-variant/60">
-          <div className="w-12 h-12 rounded-xl bg-surface-container flex items-center justify-center mx-auto text-outline mb-2">
-            <span className="material-symbols-outlined text-[24px]">work_outline</span>
+        <Card className="text-center py-10 text-on-surface-variant border border-outline-variant/60 space-y-2">
+          <div className="w-12 h-12 rounded-xl bg-surface-container flex items-center justify-center mx-auto text-outline mb-1">
+            <span className="material-symbols-outlined text-[24px]">
+              {hasPrimaryCompletedResume ? 'work_outline' : 'description'}
+            </span>
           </div>
-          <p className="text-sm font-semibold text-on-surface">No open roles found</p>
-          <p className="text-xs text-secondary mt-1">
-            Check back later for new requisitions matching your profile.
+          <p className="text-sm font-semibold text-on-surface">
+            {hasPrimaryCompletedResume
+              ? 'No relevant openings found for your primary resume yet'
+              : 'No parsed primary resume yet'}
           </p>
+          <p className="text-xs text-secondary max-w-md mx-auto">
+            {hasPrimaryCompletedResume
+              ? 'You can still browse all open positions on the job board or switch your primary resume.'
+              : 'Upload a resume (or wait for parsing to complete) to see roles tailored to your primary profile.'}
+          </p>
+          <div className="pt-2 flex items-center justify-center gap-2.5 flex-wrap">
+            {!hasPrimaryCompletedResume && (
+              <Link
+                to="/resume"
+                className="px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold hover:opacity-90 transition-opacity"
+              >
+                Manage Resumes
+              </Link>
+            )}
+            <Link
+              to="/jobs"
+              className="px-3.5 py-2 rounded-xl border border-outline-variant text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors"
+            >
+              Browse All Open Jobs
+            </Link>
+          </div>
         </Card>
       ) : (
         <div className="space-y-3">
@@ -180,15 +208,21 @@ function MatchedRolesSection({ jobs, totalMatches }) {
                 </div>
 
                 <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
-                  {job.matchScore > 0 ? (
-                    <ScoreBadge score={job.matchScore} />
-                  ) : (
+                  {job.relevance?.label ? (
+                    <RelevanceBadge relevance={job.relevance} />
+                  ) : !job.hasCompletedResume ? (
                     <span className="text-[10px] font-semibold text-secondary bg-surface-container px-2.5 py-1 rounded-full border border-outline-variant/60">
                       Upload Resume
                     </span>
-                  )}
+                  ) : null}
                 </div>
               </div>
+
+              {job.hasCompletedResume && job.relevance?.totalRequired > 0 && job.relevance?.matchedCount > 0 && (
+                <p className="text-[11px] font-medium text-secondary mt-2">
+                  Matches <strong className="text-on-surface">{job.relevance.matchedCount}</strong> of {job.relevance.totalRequired} required skills
+                </p>
+              )}
 
               {/* Skill chips */}
               {job.skills && job.skills.length > 0 && (
@@ -232,24 +266,39 @@ function MatchedRolesSection({ jobs, totalMatches }) {
   )
 }
 
+import { toBackendStatus, toUIStatus } from '../../utils/applicationStatus'
+
 function ApplicationStageStepper({ status }) {
-  const isRejected = status === 'Rejected'
-  const isShortlisted = status === 'Shortlisted'
-  const isReviewing = status === 'Under Review' || isShortlisted
+  const uiStatus = toUIStatus(toBackendStatus(status))
+  const isRejected = uiStatus === 'Rejected'
+  const isWithdrawn = uiStatus === 'Withdrawn'
+  const isInterviewing = uiStatus === 'Interviewing'
+  const isShortlisted = uiStatus === 'Shortlisted' || isInterviewing
+  const isReviewing = uiStatus === 'Under Review' || isShortlisted
+
+  if (isWithdrawn) {
+    return (
+      <div className="inline-flex items-center gap-1.5 text-xs text-secondary bg-surface-container px-2.5 py-1 rounded-lg border border-outline-variant/70">
+        <span className="material-symbols-outlined text-[14px]">unpublished</span>
+        <span className="font-semibold text-[11px]">Withdrawn</span>
+      </div>
+    )
+  }
 
   if (isRejected) {
     return (
       <div className="inline-flex items-center gap-1.5 text-xs text-red-600 bg-red-50/80 px-2.5 py-1 rounded-lg border border-red-200/80">
         <span className="material-symbols-outlined text-[14px]">cancel</span>
-        <span className="font-semibold text-[11px]">Requisition Closed / Not Selected</span>
+        <span className="font-semibold text-[11px]">Role Closed / Not Selected</span>
       </div>
     )
   }
 
   const steps = [
-    { label: 'Submitted', done: true },
+    { label: 'Submitted', done: uiStatus !== 'Evaluating' },
     { label: 'Under Review', done: isReviewing },
     { label: 'Shortlisted', done: isShortlisted },
+    { label: 'Interviewing', done: isInterviewing },
   ]
 
   return (
@@ -281,8 +330,8 @@ function ApplicationPipelineSection({ applications }) {
   return (
     <div className="space-y-3.5">
       <SectionHeader
-        title="Application Pipeline"
-        subtitle="Real-time status telemetry across your submitted applications"
+        title="My Applications"
+        subtitle="Live status updates across your submitted applications"
         right={
           <Link
             to="/applications"
@@ -325,7 +374,7 @@ function ApplicationPipelineSection({ applications }) {
                       <span className="text-xs text-on-surface-variant font-medium">• {app.role}</span>
                     </div>
                     <p className="text-[11px] text-secondary mt-0.5">
-                      Applied on <span className="font-medium text-on-surface">{app.appliedDate}</span> • Locked Submission
+                      Applied on <span className="font-medium text-on-surface">{app.appliedDate}</span>
                     </p>
                   </div>
                   <div className="shrink-0">
@@ -352,7 +401,7 @@ function MarketSkillAlignmentCard({ marketAlignment, hasResumes }) {
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-on-surface">Market Skill Fit</h2>
-            <p className="text-xs text-on-surface-variant font-medium">Requisition Demand vs Profile</p>
+            <p className="text-xs text-on-surface-variant font-medium">Open Jobs vs Your Profile</p>
           </div>
           <span className="inline-flex items-center text-[10px] font-bold text-secondary bg-surface-container px-2.5 py-0.5 rounded-full border border-outline-variant/60">
             No Resume
@@ -360,7 +409,7 @@ function MarketSkillAlignmentCard({ marketAlignment, hasResumes }) {
         </div>
 
         <p className="text-xs text-secondary leading-relaxed">
-          Upload a resume in Resume Management to calculate your live market skill alignment across active requisitions.
+          Upload a resume in Resume Management to see how your skills match active job openings.
         </p>
 
         <Link
@@ -379,7 +428,7 @@ function MarketSkillAlignmentCard({ marketAlignment, hasResumes }) {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-base font-bold text-on-surface">Market Skill Fit</h2>
-          <p className="text-xs text-on-surface-variant font-medium">Requisition Demand vs Profile</p>
+          <p className="text-xs text-on-surface-variant font-medium">Open Jobs vs Your Profile</p>
         </div>
         <span className="inline-flex items-center text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
           <span className="material-symbols-outlined text-[13px] mr-0.5">trending_up</span>
@@ -423,10 +472,10 @@ function MarketSkillAlignmentCard({ marketAlignment, hasResumes }) {
 
       {/* Recommended Skills to Unlock More Roles */}
       {marketAlignment.inDemandMissing && marketAlignment.inDemandMissing.length > 0 && (
-        <div className="space-y-1.5 pt-1 border-t border-outline-variant/50">
+        <div className="space-y-1.5 pt-2 border-t border-outline-variant/50">
           <span className="text-[11px] font-semibold text-secondary flex items-center gap-1">
             <span className="material-symbols-outlined text-[13px] text-primary">add_circle</span>
-            High-Yield Skills to Add:
+            Recommended Skills to Add:
           </span>
           <div className="flex flex-wrap gap-1">
             {marketAlignment.inDemandMissing.map((skill) => (
@@ -438,6 +487,9 @@ function MarketSkillAlignmentCard({ marketAlignment, hasResumes }) {
               </span>
             ))}
           </div>
+          <p className="text-[11px] text-secondary leading-relaxed pt-0.5">
+            Open roles frequently ask for {marketAlignment.inDemandMissing.slice(0, 3).join(', ')}. Include any you use on your resume.
+          </p>
         </div>
       )}
 
@@ -448,80 +500,6 @@ function MarketSkillAlignmentCard({ marketAlignment, hasResumes }) {
         <span>Resume Management</span>
         <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
       </Link>
-    </Card>
-  )
-}
-
-function AiOptimizationCard({ items }) {
-  return (
-    <Card className="p-5 space-y-3.5 border border-outline-variant/70 shadow-card">
-      <div className="flex items-center gap-2">
-        <div className="w-7 h-7 rounded-lg bg-blue-50 text-primary flex items-center justify-center shrink-0">
-          <span className="material-symbols-outlined text-[16px]">insights</span>
-        </div>
-        <div>
-          <h2 className="text-sm font-bold text-on-surface">Targeted Optimization</h2>
-          <p className="text-[11px] text-on-surface-variant font-medium">Insights to maximize job match rate</p>
-        </div>
-      </div>
-
-      <div className="space-y-2.5">
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/50 space-y-1 hover:border-primary/30 transition-colors"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-on-surface">{item.title}</span>
-              <span
-                className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider ${
-                  item.type === 'high'
-                    ? 'bg-rose-100 text-rose-800'
-                    : item.type === 'medium'
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-blue-100 text-blue-800'
-                }`}
-              >
-                {item.type}
-              </span>
-            </div>
-            <p className="text-[11px] text-secondary leading-relaxed">{item.description}</p>
-          </div>
-        ))}
-      </div>
-    </Card>
-  )
-}
-
-function QuickShortcutsCard() {
-  const shortcuts = [
-    { label: 'Explore Requisitions', icon: 'travel_explore', to: '/jobs', badge: 'Live' },
-    { label: 'Resume Management', icon: 'description', to: '/resume', badge: 'Active' },
-    { label: 'Application Records', icon: 'assignment_turned_in', to: '/applications', badge: 'Locked' },
-  ]
-
-  return (
-    <Card className="p-5 space-y-3 border border-outline-variant/70 shadow-card">
-      <h2 className="text-sm font-bold text-on-surface">Quick Navigation</h2>
-      <div className="space-y-1.5">
-        {shortcuts.map(({ label, icon, to, badge }) => (
-          <Link
-            key={to}
-            to={to}
-            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors border border-transparent hover:border-outline-variant/60"
-          >
-            <div className="flex items-center gap-2.5">
-              <span className="material-symbols-outlined text-[17px] text-primary">{icon}</span>
-              <span className="font-semibold">{label}</span>
-            </div>
-            {badge && (
-              <span className="text-[10px] font-semibold text-secondary bg-surface-container px-2 py-0.5 rounded">
-                {badge}
-              </span>
-            )}
-          </Link>
-        ))}
-      </div>
     </Card>
   )
 }
@@ -538,83 +516,103 @@ export default function Dashboard() {
     fetchData()
   }, [setPageTitle, fetchData])
 
+  const hasProcessingItems =
+    applications.some((a) => (a.status || '').toUpperCase() === 'PROCESSING') ||
+    resumes.some((r) => (r.parseStatus || '').toUpperCase() === 'PROCESSING')
+
+  useEffect(() => {
+    if (!hasProcessingItems) return
+    const timer = setInterval(() => {
+      fetchData(true)
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [hasProcessingItems, fetchData])
+
   const primaryResume = useMemo(
-    () => resumes.find((r) => r.isPrimary) || resumes[0],
+    () => resumes.find((r) => r.isPrimary) || null,
     [resumes]
   )
 
-  const mappedJobs = useMemo(() => {
-    const list = activeJobs.slice(0, 4).map((j) => {
-      const match = primaryResume ? calculateVariantMatch(primaryResume, j) : { score: 0 }
-      return {
-        id: j.id,
-        title: j.title,
-        company: j.company || 'HireLens Requisition',
-        companyInitial: (j.company?.[0] || j.title?.[0] || 'J').toUpperCase(),
-        companyColor: 'bg-primary text-on-primary',
-        location: j.location || 'Remote',
-        workType: j.workMode || 'Full-time',
-        salary:
-          j.minSalary && j.maxSalary
-            ? `₹${Math.round(j.minSalary / 1000)}k - ₹${Math.round(j.maxSalary / 1000)}k`
-            : 'Competitive',
-        skills: Array.isArray(j.requiredSkills) ? j.requiredSkills : [],
-        matchScore: match.score,
-      }
-    })
-    return list.sort((a, b) => b.matchScore - a.matchScore)
-  }, [activeJobs, primaryResume])
-
-  const topMatchJob = primaryResume && mappedJobs.length > 0 && mappedJobs[0].matchScore > 0 ? mappedJobs[0] : null
-  const topMatchScore = topMatchJob ? `${topMatchJob.matchScore}%` : '--'
-  const topMatchRole = topMatchJob ? topMatchJob.title : (primaryResume ? 'Pending evaluation' : 'Upload resume')
-
-  const stats = useMemo(() => {
-    const inReview = applications.filter(
-      (a) => a.status === 'REVIEWING' || a.status === 'SHORTLISTED'
-    ).length
-    return {
-      activeApplications: applications.length,
-      jobMatches: activeJobs.length,
-      inReviewCount: inReview,
-      topMatchScore,
-      topMatchRole,
-    }
-  }, [applications, activeJobs.length, topMatchScore, topMatchRole])
-
-  const marketAlignment = useMemo(
-    () => calculateMarketSkillCoverage(resumes, activeJobs),
-    [resumes, activeJobs]
+  const hasPrimaryCompletedResume = useMemo(
+    () =>
+      Boolean(
+        primaryResume &&
+          String(primaryResume.parseStatus || '').toUpperCase() === 'COMPLETED' &&
+          primaryResume.parsedData
+      ),
+    [primaryResume]
   )
 
-  const optimizationItems = useMemo(() => {
-    if (!resumes.length) {
-      return [
-        {
-          id: 'opt_upload',
-          title: 'Upload Resume to Unlock Telemetry',
-          description: 'Upload your tailored resume to run automated ATS parse tests and live market requisition matching.',
-          type: 'high',
-        },
-      ]
+  const relevantActiveJobs = useMemo(
+    () =>
+      hasPrimaryCompletedResume
+        ? activeJobs.filter(
+            (j) =>
+              j.relevance?.tier === 'HIGHLY_RELEVANT' || j.relevance?.tier === 'RELEVANT'
+          )
+        : [],
+    [activeJobs, hasPrimaryCompletedResume]
+  )
+
+  const highlyRelevantCount = useMemo(
+    () =>
+      hasPrimaryCompletedResume
+        ? activeJobs.filter((j) => j.relevance?.tier === 'HIGHLY_RELEVANT').length
+        : 0,
+    [activeJobs, hasPrimaryCompletedResume]
+  )
+
+  const mappedJobs = useMemo(() => {
+    return relevantActiveJobs.slice(0, 5).map((j) => ({
+      id: j.id,
+      title: j.title,
+      company: j.company || 'HireLens Partner',
+      companyInitial: (j.company?.[0] || j.title?.[0] || 'J').toUpperCase(),
+      companyColor: 'bg-primary text-on-primary',
+      location: j.location || 'Remote',
+      workType: `${formatWorkMode(j.workMode)}${j.employmentType ? ` · ${formatEmploymentType(j.employmentType)}` : ''}`,
+      salary: formatSalaryRange(j.minSalary, j.maxSalary, 'Competitive'),
+      skills: Array.isArray(j.requiredSkills) ? j.requiredSkills : [],
+      relevance: j.relevance || null,
+      hasCompletedResume: hasPrimaryCompletedResume,
+    }))
+  }, [relevantActiveJobs, hasPrimaryCompletedResume])
+
+  const stats = useMemo(() => {
+    const activeApps = applications.filter(
+      (a) => a.status !== 'WITHDRAWN' && a.status !== 'REJECTED'
+    )
+    const inReview = applications.filter(
+      (a) => a.status === 'REVIEWING' || a.status === 'SHORTLISTED' || a.status === 'INTERVIEWING'
+    ).length
+
+    const relevantSubtext = !hasPrimaryCompletedResume
+      ? 'Upload & parse a primary resume'
+      : highlyRelevantCount > 0
+      ? `${highlyRelevantCount} highly relevant to primary`
+      : relevantActiveJobs.length > 0
+      ? `${relevantActiveJobs.length} relevant to primary`
+      : 'No relevant roles for primary resume'
+
+    return {
+      activeApplications: activeApps.length,
+      jobMatches: activeJobs.length,
+      inReviewCount: inReview,
+      relevantJobsCount: hasPrimaryCompletedResume ? relevantActiveJobs.length : '--',
+      relevantSubtext,
     }
-    const items = []
-    if (marketAlignment.inDemandMissing && marketAlignment.inDemandMissing.length > 0) {
-      items.push({
-        id: 'opt_skills',
-        title: `Market Gap: In-Demand Skills (${marketAlignment.inDemandMissing.slice(0, 2).join(', ')})`,
-        description: `Active requisitions frequently require ${marketAlignment.inDemandMissing.slice(0, 3).join(', ')}. If you possess these competencies, surface them in your resume.`,
-        type: 'high',
-      })
-    }
-    items.push({
-      id: 'opt_lock',
-      title: 'Review Tailored Variants Before Applying',
-      description: 'Once submitted, applications are locked to preserve recruiter pipeline integrity. Ensure your best-fit variant is selected.',
-      type: 'medium',
-    })
-    return items
-  }, [resumes.length, marketAlignment.inDemandMissing])
+  }, [
+    applications,
+    activeJobs.length,
+    hasPrimaryCompletedResume,
+    relevantActiveJobs.length,
+    highlyRelevantCount,
+  ])
+
+  const marketAlignment = useMemo(
+    () => calculateMarketSkillCoverage(activeJobs, hasPrimaryCompletedResume),
+    [activeJobs, hasPrimaryCompletedResume]
+  )
 
   const mappedApplications = useMemo(
     () =>
@@ -629,14 +627,7 @@ export default function Dashboard() {
               year: 'numeric',
             })
           : 'Recent',
-        status:
-          app.status === 'SHORTLISTED'
-            ? 'Shortlisted'
-            : app.status === 'REVIEWING'
-            ? 'Under Review'
-            : app.status === 'REJECTED'
-            ? 'Rejected'
-            : 'Applied',
+        status: toUIStatus(app.status),
       })),
     [applications]
   )
@@ -644,7 +635,7 @@ export default function Dashboard() {
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto pb-24">
       {/* 1. Header / Welcome Hero */}
-      <WelcomeHero user={user} />
+      <WelcomeHero user={user} activeAppCount={stats.activeApplications} />
 
       {/* 2. Full-width 4-KPI Metric Strip */}
       <KpiStatsStrip stats={stats} />
@@ -653,15 +644,18 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column — Primary Job-Seeking Workspace (8 cols) */}
         <div className="lg:col-span-8 space-y-6">
-          <MatchedRolesSection jobs={mappedJobs} totalMatches={activeJobs.length} />
+          <MatchedRolesSection
+            jobs={mappedJobs}
+            totalMatches={activeJobs.length}
+            hasPrimaryCompletedResume={hasPrimaryCompletedResume}
+            primaryResumeTitle={primaryResume?.title}
+          />
           <ApplicationPipelineSection applications={mappedApplications} />
         </div>
 
-        {/* Right Column — Helper Sidebar & Market Alignment (4 cols) */}
+        {/* Right Column — Market Skill Fit (4 cols) */}
         <div className="lg:col-span-4 space-y-6">
-          <MarketSkillAlignmentCard marketAlignment={marketAlignment} hasResumes={resumes.length > 0} />
-          <AiOptimizationCard items={optimizationItems} />
-          <QuickShortcutsCard />
+          <MarketSkillAlignmentCard marketAlignment={marketAlignment} hasResumes={hasPrimaryCompletedResume} />
         </div>
       </div>
     </div>
