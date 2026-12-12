@@ -5,12 +5,11 @@ import {
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import { MAX_RESUMES } from '@hirelens/contracts';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { StorageService } from 'src/storage/storage.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
-
-export const MAX_RESUMES = 5;
 
 @Injectable()
 export class ResumesService {
@@ -22,7 +21,6 @@ export class ResumesService {
     private readonly storage: StorageService,
   ) {}
 
-  //to upload and parse a new resume variant (Max 5 per user)
   async uploadResume(
     userId: string,
     file: Express.Multer.File,
@@ -32,7 +30,7 @@ export class ResumesService {
       isPrimary?: boolean;
     },
   ) {
-    // 1. Enforce max 5 resumes per job seeker
+    // 1. Enforce the per-account resume limit
     const currentCount = await this.prisma.resume.count({ where: { userId } });
     if (currentCount >= MAX_RESUMES) {
       throw new BadRequestException(
@@ -171,18 +169,6 @@ export class ResumesService {
       throw new NotFoundException('Resume file not found in storage');
     }
 
-    if (this.storage.isS3Enabled) {
-      const presignedUrl = await this.storage.getPresignedViewUrl(
-        resume.fileKey,
-      );
-      return { presignedUrl, isS3: true, fileName: resume.fileName };
-    }
-
-    if (!await this.storage.fileExists(resume.fileKey)) {
-      throw new NotFoundException('Resume file not found in storage');
-    }
-
-    const stream = await this.storage.getFileStream(resume.fileKey);
-    return { stream, isS3: false, fileName: resume.fileName };
+    return this.storage.getFileStream(resume.fileKey);
   }
 }

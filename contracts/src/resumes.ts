@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { isoDateTimeSchema } from './common.js';
 
-export const MAX_RESUMES = 5;
+export const MAX_RESUMES = 4;
 
 export const PARSE_STATUSES = ['PROCESSING', 'COMPLETED', 'FAILED'] as const;
 export const parseStatusSchema = z.enum(PARSE_STATUSES);

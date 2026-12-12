@@ -1,22 +1,21 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
   FileTypeValidator,
   Get,
+  Header,
   MaxFileSizeValidator,
   Param,
   ParseFilePipe,
   Patch,
   Post,
   Req,
-  Res,
+  StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { Response } from 'express';
 import {
   ResumeIdParamInput,
   resumeIdParamSchema,
@@ -98,32 +97,22 @@ export class ResumesController {
   }
 
   @Get(':id/file')
+  @Header('Cache-Control', 'private, no-store')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('JOB_SEEKER')
   async getResumeFile(
     @Req() req: AuthenticatedRequest,
     @Param(new ZodValidationPipe(resumeIdParamSchema))
     params: ResumeIdParamInput,
-    @Res() res: Response,
   ) {
-    const result = await this.resumesService.getResumeFile(
+    const stream = await this.resumesService.getResumeFile(
       params.id,
       req.user.userId,
     );
 
-    if (result.isS3 && result.presignedUrl) {
-      return res.redirect(result.presignedUrl);
-    }
-
-    if (!result.stream) {
-      throw new BadRequestException('Resume file stream is not available');
-    }
-
-    res.set({
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="${result.fileName}"`,
+    return new StreamableFile(stream, {
+      type: 'application/pdf',
+      disposition: 'inline',
     });
-
-    result.stream.pipe(res);
   }
 }
