@@ -98,16 +98,6 @@ export const deleteResumeAsync = createAsyncThunk(
       return rejectWithValue('Resume not found')
     }
 
-    const isLocked =
-      (target.appliedJobIds && target.appliedJobIds.length > 0) ||
-      state.applications.some((app) => app.resumeId === resumeId)
-
-    if (isLocked) {
-      return rejectWithValue(
-        'This resume cannot be deleted because it is used in a submitted application.'
-      )
-    }
-
     try {
       await api.deleteResume(resumeId)
       return resumeId

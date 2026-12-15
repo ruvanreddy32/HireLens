@@ -261,7 +261,6 @@ export default function ResumeManager() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
           {resumes.map((resume) => {
             const linkedApps = getLinkedApplications(resume)
-            const isLocked = linkedApps.length > 0
             const parseStatus = (resume.parseStatus || 'COMPLETED').toUpperCase()
             const isProcessing = parseStatus === 'PROCESSING'
             const isFailed = parseStatus === 'FAILED'
@@ -361,29 +360,6 @@ export default function ResumeManager() {
                       {resume.parsedData?.parseError || 'Could not extract resume text. Try deleting and uploading a standard PDF.'}
                     </p>
                   )}
-
-                  {/* Clean Status Pill (Locked vs Unsubmitted) */}
-                  <div className="pt-1">
-                    {isLocked ? (
-                      <div
-                        className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg flex items-center justify-between gap-2"
-                        title="Attached to submitted applications so it cannot be deleted."
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="material-symbols-outlined text-[14px] text-amber-700 shrink-0">lock</span>
-                          <span className="font-medium truncate">
-                            Used in {linkedApps.length} application{linkedApps.length > 1 ? 's' : ''}
-                          </span>
-                        </div>
-                        <span className="text-[10px] text-amber-700 font-bold shrink-0">In use</span>
-                      </div>
-                    ) : (
-                      <div className="text-[11px] text-emerald-800 bg-emerald-50/70 border border-emerald-200/60 px-2.5 py-1 rounded-lg flex items-center gap-1.5 font-medium">
-                        <span className="material-symbols-outlined text-[14px] text-emerald-600">check_circle</span>
-                        <span>Available to use</span>
-                      </div>
-                    )}
-                  </div>
                 </div>
 
                 {/* Minimal Card Footer */}
@@ -440,20 +416,9 @@ export default function ResumeManager() {
                       </div>
                     ) : (
                       <button
-                        onClick={() => {
-                          if (isLocked) {
-                            setError('This resume is attached to submitted applications and cannot be deleted.')
-                            return
-                          }
-                          setDeleteConfirmId(resume.id)
-                        }}
-                        disabled={isLocked}
-                        className={`p-1.5 rounded-lg transition-colors flex items-center justify-center ${
-                          isLocked
-                            ? 'text-outline/40 cursor-not-allowed'
-                            : 'text-secondary hover:text-red-600 hover:bg-red-50 cursor-pointer'
-                        }`}
-                        title={isLocked ? 'Locked: Attached to submitted application' : 'Delete resume profile'}
+                        onClick={() => setDeleteConfirmId(resume.id)}
+                        className="p-1.5 rounded-lg transition-colors flex items-center justify-center text-secondary hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                        title="Remove resume from library"
                       >
                         <span className="material-symbols-outlined text-[17px]">delete</span>
                       </button>

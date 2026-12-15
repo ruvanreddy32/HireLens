@@ -75,10 +75,7 @@ export class ResumesService {
         originalName: stored.fileName,
       });
     } catch (err) {
-      await this.prisma.resume
-        .delete({ where: { id: resume.id } })
-        .catch(() => null);
-      await this.storage.deleteFile(stored.fileKey).catch(() => null);
+      await this.deleteResume(resume.id, userId);
       throw err;
     }
 
@@ -119,9 +116,13 @@ export class ResumesService {
   }
 
   async deleteResume(resumeId: string, userId: string) {
-    const resume = await this.prisma.resume.findUnique({
-      where: { id: resumeId },
-    });
+  const { fileKey, keepPdf } = await this.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT id FROM "Resume" WHERE id = ${resumeId} FOR UPDATE
+    `;//lock this resume while checking whether this resume is being used in any application or not, if yes then we will not delete the pdf file from storage
+
+    const resume = await tx.resume.findUnique({ where: { id: resumeId } });
+
     if (!resume) {
       throw new NotFoundException('Resume not found');
     }
@@ -129,29 +130,38 @@ export class ResumesService {
       throw new ForbiddenException('You do not have access to this resume');
     }
 
-    // Delete file from disk
-    if (resume.fileKey) {
-      await this.storage.deleteFile(resume.fileKey);
-    }
+    const applicationUsingPdf = await tx.jobApplication.findFirst({
+      where: {
+           parsedInfo: { path: ['fileKey'], equals: resume.fileKey },//condition when resume is deleted 
+      },
+      select: { id: true },
+    });
 
-    await this.prisma.resume.delete({ where: { id: resumeId } });
+    await tx.resume.delete({ where: { id: resumeId } });
 
-    // If the deleted resume was primary, designate the latest remaining resume as primary
     if (resume.isPrimary) {
-      const remaining = await this.prisma.resume.findFirst({
+      const remaining = await tx.resume.findFirst({
         where: { userId },
         orderBy: { createdAt: 'desc' },
       });
+
       if (remaining) {
-        await this.prisma.resume.update({
+        await tx.resume.update({
           where: { id: remaining.id },
           data: { isPrimary: true },
         });
       }
     }
 
-    return { success: true, message: 'Resume deleted successfully' };
+    return { fileKey: resume.fileKey, keepPdf: Boolean(applicationUsingPdf) };
+  });
+
+  if (fileKey && !keepPdf) {
+    await this.storage.deleteFile(fileKey);
   }
+
+  return { success: true, message: 'Resume deleted successfully' };
+}
 
   // returns resume pdf
   async getResumeFile(resumeId: string, userId: string) {
