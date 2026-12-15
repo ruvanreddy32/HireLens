@@ -14,7 +14,7 @@ import {
   type updateJobInput,
 } from '@hirelens/contracts';
 import 'multer';
-import { ApplicationStatus } from '@prisma/client';
+import { ApplicationStatus, type Prisma, type Resume } from '@prisma/client';
 import { MlService } from 'src/ml/ml.service';
 import { type RankingInput } from '../ml/ml.types';
 import { orderApplications, rankingInput } from './ranking';
@@ -434,79 +434,82 @@ export class JobsService {
       throw new BadRequestException('You have already applied for this job');
     }
 
-    let targetResumeId: string | null = null;
-    let resumeUrl: string | null = null;
-    let resumeFileName: string | null = null;
-    let targetFileKey: string | null = null;
-
-    if (resumeId) {
-      const resume = await this.prisma.resume.findUnique({
-        where: { id: resumeId },
+    const createApplication = async (
+      db: Prisma.TransactionClient,
+      { fileKey, fileName, fileUrl }: Pick<Resume, 'fileKey' | 'fileName' | 'fileUrl'>,
+      savedResumeId: string | null,
+    ) => {
+      const application = await db.jobApplication.create({
+        data: {
+          jobId,
+          applicantId,
+          resumeId: savedResumeId,
+          resumeUrl: fileUrl,
+          resumeFileName: fileName,
+          status: ApplicationStatus.PROCESSING,
+          skillsScore: 0,
+          experienceScore: 0,
+          projectScore: 0,
+          proofOfWorkScore: 0,
+          parsedInfo: { fileKey, fileName },
+        },
       });
-      if (!resume) {
-        throw new NotFoundException('Resume not found');
-      }
-      if (resume.userId !== applicantId) {
-        throw new ForbiddenException(
-          'You do not have permission to use this resume',
-        );
-      }
 
-      targetResumeId = resume.id;
-      resumeUrl = resume.fileUrl;
-      resumeFileName = resume.fileName;
-      targetFileKey = resume.fileKey;
+      return { application, fileKey, fileName };
+    };
+
+    let submission: Awaited<ReturnType<typeof createApplication>>;
+    if (resumeId) {
+      submission = await this.prisma.$transaction(async (tx) => {
+        // Hold the row until the application stores its reference to the PDF.
+        const [resume] = await tx.$queryRaw<
+          Pick<Resume, 'id' | 'userId' | 'fileKey' | 'fileName' | 'fileUrl'>[]
+        >`
+          SELECT id, "userId", "fileKey", "fileName", "fileUrl"
+          FROM "Resume"
+          WHERE id = ${resumeId}
+          FOR KEY SHARE
+        `;
+
+        if (!resume) {
+          throw new NotFoundException('Resume not found');
+        }
+        if (resume.userId !== applicantId) {
+          throw new ForbiddenException(
+            'You do not have permission to use this resume',
+          );
+        }
+
+        return createApplication(tx, resume, resume.id);
+      });
     } else if (file) {
       const stored = await this.storage.saveFile(
         file.buffer,
         file.originalname,
       );
-      resumeUrl = stored.fileUrl;
-      resumeFileName = stored.fileName;
-      targetFileKey = stored.fileKey;
+      submission = await createApplication(this.prisma, stored, null);
     } else {
       throw new BadRequestException(
         'Either a resume file or resumeId is required',
       );
     }
 
-    // 1. Create application record immediately with status PROCESSING
-    const application = await this.prisma.jobApplication.create({
-      data: {
-        jobId,
-        applicantId,
-        resumeId: targetResumeId,
-        resumeUrl,
-        resumeFileName,
-        status: ApplicationStatus.PROCESSING,
-        skillsScore: 0,
-        experienceScore: 0,
-        projectScore: 0,
-        proofOfWorkScore: 0,
-        parsedInfo: {
-          fileKey: targetFileKey,
-          fileName: resumeFileName,
-        },
-      },
-    });
-
-    // 2. Queue background evaluation via BullMQ
+    const { application, fileKey, fileName } = submission;
     try {
       await this.resumeQueue.add('score-application', {
         applicationId: application.id,
         jobId,
         applicantId,
-        resumeId: targetResumeId,
-        fileKey: targetFileKey,
-        fileName: resumeFileName,
+        resumeId: application.resumeId,
+        fileKey,
+        fileName,
       });
     } catch (err) {
       await this.prisma.jobApplication
         .delete({ where: { id: application.id } })
         .catch(() => null);
-      // Only delete the file if it was a fresh upload (not an existing saved Resume)
-      if (!targetResumeId && targetFileKey) {
-        await this.storage.deleteFile(targetFileKey).catch(() => null);
+      if (!application.resumeId) {
+        await this.storage.deleteFile(fileKey).catch(() => null);
       }
       throw err;
     }
