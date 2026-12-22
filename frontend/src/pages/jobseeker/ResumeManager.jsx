@@ -194,9 +194,6 @@ export default function ResumeManager() {
               {resumes.length} of {maxResumes} slots
             </span>
           </div>
-          <p className="text-xs text-on-surface-variant mt-1">
-            Uploaded resumes are parsed and stored as structured engineering profiles. Individual match scores are calculated dynamically when compared against specific Job Descriptions on the Explore Jobs board.
-          </p>
         </div>
 
         {/* Header Upload Button */}

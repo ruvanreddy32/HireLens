@@ -1,0 +1,67 @@
+.search-cover {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(1.5rem, 3vw, 2.4rem);
+  color: #fffaf0;
+  background: linear-gradient(112deg, #163852 0%, #214f83 70%, #386c9c 100%);
+}
+
+.search-cover-welcome {
+  display: flex;
+  align-items: center;
+  min-height: clamp(16rem, 26vw, 21rem);
+  padding-inline: clamp(1.5rem, 4vw, 3.5rem);
+}
+
+.search-lens {
+  position: absolute;
+  top: 50%;
+  right: -5rem;
+  width: clamp(13rem, 22vw, 22rem);
+  aspect-ratio: 1;
+  transform: translateY(-42%);
+  border: 1px solid #dfeef94d;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #eb9674 0 5%, #e69a701a 5.4% 14%, transparent 14.5%),
+    repeating-radial-gradient(circle, transparent 0 12%, #dceeff40 12.3% 12.7%, transparent 13% 18%),
+    linear-gradient(145deg, #b6e0e82b, transparent 70%);
+  box-shadow: 0 0 0 1.6rem #beddf007, 0 0 0 1.65rem #beddf026, 0 0 0 3.1rem #beddf007;
+  pointer-events: none;
+}
+
+.search-cover-welcome .search-lens {
+  right: 6%;
+  width: clamp(13rem, 26vw, 25rem);
+  transform: translateY(-43%);
+}
+
+.activity-timeline li::before {
+  position: absolute;
+  inset: .4rem auto -.4rem 3px;
+  width: 1px;
+  background: #ccdade;
+  content: '';
+}
+
+.activity-timeline li:last-child::before { display: none; }
+
+.activity-timeline li::after {
+  position: absolute;
+  top: .4rem;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #447568;
+  content: '';
+}
+
+@media (max-width: 767px) {
+  .search-lens,
+  .search-cover-welcome .search-lens {
+    right: -9rem;
+    opacity: .65;
+  }
+}

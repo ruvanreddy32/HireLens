@@ -1,17 +1,37 @@
 import { useState, useEffect, useMemo } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useUIStore } from '../../store/uiStore'
 import { useJobSeekerStore } from '../../store/jobSeekerStore'
 import Card from '../../components/ui/Card'
 import RelevanceBadge from '../../components/ui/RelevanceBadge'
 import ApplyJobModal from '../../components/jobseeker/ApplyJobModal'
+import SaveJobButton from '../../components/jobseeker/SaveJobButton'
 import { toUIStatus } from '../../utils/applicationStatus'
 import { formatSalaryRange, formatWorkMode, formatEmploymentType } from '../../utils/format'
 
+const PAGE_SIZE_OPTIONS = [10, 20, 50]
+
+function buildPageNumbers(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, idx) => idx + 1)
+  }
+  const pages = [1]
+  const start = Math.max(2, currentPage - 1)
+  const end = Math.min(totalPages - 1, currentPage + 1)
+  if (start > 2) pages.push('ellipsis-start')
+  for (let p = start; p <= end; p += 1) pages.push(p)
+  if (end < totalPages - 1) pages.push('ellipsis-end')
+  pages.push(totalPages)
+  return pages
+}
+
 export default function JobBoard() {
   const { setPageTitle } = useUIStore()
+  const [searchParams, setSearchParams] = useSearchParams()
   const {
     activeJobs,
+    jobsPagination,
+    jobsLoading,
     resumes,
     maxResumes,
     loading,
@@ -21,51 +41,88 @@ export default function JobBoard() {
     clearError,
     clearSuccess,
     fetchData,
+    fetchJobs,
     applyToJob,
     hasAppliedToJob,
     getApplicationForJob,
   } = useJobSeekerStore()
 
-  const [searchTerm, setSearchTerm] = useState('')
-  const [workModeFilter, setWorkModeFilter] = useState('ALL')
-  const [relevantOnly, setRelevantOnly] = useState(false)
-  const [sortBy, setSortBy] = useState('RELEVANT')
+  // Parse URL query parameters
+  const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1)
+  const rawLimit = Number.parseInt(searchParams.get('limit') || '10', 10)
+  const limit = PAGE_SIZE_OPTIONS.includes(rawLimit) ? rawLimit : 10
+  const searchQuery = searchParams.get('search') || ''
+  const rawWorkMode = (searchParams.get('workMode') || 'ALL').toUpperCase()
+  const workModeFilter = ['ALL', 'REMOTE', 'HYBRID', 'ONSITE'].includes(rawWorkMode) ? rawWorkMode : 'ALL'
+  const rawSortBy = (searchParams.get('sortBy') || 'NEWEST').toUpperCase()
+  const sortBy = ['NEWEST', 'SALARY'].includes(rawSortBy) ? rawSortBy : 'NEWEST'
+
+  const [searchInput, setSearchInput] = useState(searchQuery)
   const [selectedJobForModal, setSelectedJobForModal] = useState(null)
+
+  const updateQueryParams = (updates, resetPage = true) => {
+    const next = new URLSearchParams(searchParams)
+    Object.entries(updates).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === '' || (key === 'workMode' && value === 'ALL')) {
+        next.delete(key)
+      } else {
+        next.set(key, String(value))
+      }
+    })
+    if (resetPage) {
+      next.set('page', '1')
+    }
+    setSearchParams(next, { replace: true })
+  }
+
+  // Keep input in sync when navigating back/forward
+  useEffect(() => {
+    setSearchInput(searchQuery)
+  }, [searchQuery])
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault()
+    updateQueryParams({ search: searchInput.trim() }, true)
+  }
+
+  const handleClearSearch = () => {
+    setSearchInput('')
+    if (searchQuery) {
+      updateQueryParams({ search: '' }, true)
+    }
+  }
 
   useEffect(() => {
     setPageTitle('Explore Job Opportunities')
     fetchData()
   }, [setPageTitle, fetchData])
 
-  // Filter & optionally re-sort active jobs (backend already returns Most Relevant order)
-  const filteredJobs = useMemo(() => {
-    const list = activeJobs.filter((job) => {
-      if (workModeFilter !== 'ALL' && String(job.workMode || '').toUpperCase() !== workModeFilter) {
-        return false
-      }
-      if (relevantOnly) {
-        const tier = job.relevance?.tier
-        if (tier !== 'HIGHLY_RELEVANT' && tier !== 'RELEVANT') return false
-      }
-      if (searchTerm) {
-        const q = searchTerm.toLowerCase().trim()
-        const titleMatch = job.title?.toLowerCase().includes(q)
-        const locMatch = job.location?.toLowerCase().includes(q)
-        const skillsMatch = (job.requiredSkills || []).some((s) => s.toLowerCase().includes(q))
-        return titleMatch || locMatch || skillsMatch
-      }
-      return true
+  // Fetch paginated jobs from server whenever query params change
+  useEffect(() => {
+    fetchJobs({
+      page,
+      limit,
+      search: searchQuery || undefined,
+      workMode: workModeFilter !== 'ALL' ? workModeFilter : undefined,
+      sortBy,
     })
+  }, [page, limit, searchQuery, workModeFilter, sortBy, fetchJobs])
 
-    if (sortBy === 'NEWEST') {
-      return [...list].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
-    }
-    if (sortBy === 'SALARY') {
-      return [...list].sort((a, b) => (b.maxSalary || 0) - (a.maxSalary || 0))
-    }
+  const pageNumbers = useMemo(
+    () => buildPageNumbers(jobsPagination.page, jobsPagination.totalPages),
+    [jobsPagination.page, jobsPagination.totalPages]
+  )
 
-    return list
-  }, [activeJobs, workModeFilter, relevantOnly, searchTerm, sortBy])
+  const rangeStart = jobsPagination.total === 0 ? 0 : (jobsPagination.page - 1) * jobsPagination.limit + 1
+  const rangeEnd = jobsPagination.total === 0
+    ? 0
+    : Math.min(jobsPagination.page * jobsPagination.limit, jobsPagination.total)
+
+  const handlePageChange = (nextPage) => {
+    if (nextPage < 1 || nextPage > jobsPagination.totalPages || nextPage === page) return
+    updateQueryParams({ page: nextPage }, false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   const handleOpenApplyModal = (job) => {
     if (hasAppliedToJob(job.id)) {
@@ -106,7 +163,7 @@ export default function JobBoard() {
         <div>
           <h1 className="text-2xl font-bold text-on-surface tracking-tight">Active Opportunities</h1>
           <p className="text-xs text-on-surface-variant mt-1">
-            Browse all active roles. Openings relevant to your parsed skills and experience are highlighted at the top.
+            Browse all active roles with server-side search, filters, and sorting.
           </p>
         </div>
 
@@ -134,26 +191,46 @@ export default function JobBoard() {
 
       {/* Search & WorkMode Filter Bar */}
       <div className="bg-surface-container-lowest border border-outline-variant/70 rounded-2xl p-3 shadow-subtle flex flex-col md:flex-row gap-3 items-center justify-between">
-        <div className="relative flex-1 w-full">
-          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-[18px]">
-            search
-          </span>
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search by role title, skill, or location..."
-            className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-outline-variant/60 bg-surface-container-low focus:bg-surface-container-lowest focus:border-primary outline-hidden transition-colors"
-          />
-        </div>
+        <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 flex-1 w-full">
+          <div className="relative flex-1">
+            <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-[18px]">
+              search
+            </span>
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search by role title, skill, or location..."
+              className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-outline-variant/60 bg-surface-container-low focus:bg-surface-container-lowest focus:border-primary outline-hidden transition-colors"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-outline hover:text-on-surface transition-colors"
+              >
+                <span className="material-symbols-outlined text-[16px]">close</span>
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={jobsLoading}
+            className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold hover:opacity-90 active:scale-[0.98] disabled:opacity-60 transition-all shrink-0 shadow-xs"
+          >
+            Search
+          </button>
+        </form>
 
         <div className="flex items-center gap-2.5 w-full md:w-auto shrink-0 justify-between md:justify-end flex-wrap">
-          {/* Work Mode & Relevance Toggle Pills */}
+          {/* Work Mode Filter Pills */}
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             {['ALL', 'REMOTE', 'HYBRID', 'ONSITE'].map((mode) => (
               <button
                 key={mode}
-                onClick={() => setWorkModeFilter(mode)}
+                type="button"
+                onClick={() => updateQueryParams({ workMode: mode }, true)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                   workModeFilter === mode
                     ? 'bg-primary text-on-primary shadow-xs'
@@ -163,19 +240,6 @@ export default function JobBoard() {
                 {mode === 'ALL' ? 'All Modes' : mode}
               </button>
             ))}
-
-            <button
-              type="button"
-              onClick={() => setRelevantOnly((prev) => !prev)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap flex items-center gap-1 border ${
-                relevantOnly
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 shadow-xs'
-                  : 'bg-surface-container hover:bg-surface-container-high border-transparent text-secondary'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[14px]">auto_awesome</span>
-              <span>Relevant Only</span>
-            </button>
           </div>
 
           {/* Sort By Dropdown */}
@@ -183,10 +247,9 @@ export default function JobBoard() {
             <span className="text-[11px] font-semibold text-secondary hidden sm:inline">Sort:</span>
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
+              onChange={(e) => updateQueryParams({ sortBy: e.target.value }, true)}
               className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface outline-hidden cursor-pointer"
             >
-              <option value="RELEVANT">Most Relevant</option>
               <option value="NEWEST">Newest</option>
               <option value="SALARY">Top Salary</option>
             </select>
@@ -195,22 +258,22 @@ export default function JobBoard() {
       </div>
 
       {/* Jobs Listing */}
-      {loading && activeJobs.length === 0 ? (
+      {(loading || jobsLoading) && activeJobs.length === 0 ? (
         <Card className="text-center py-12 text-on-surface-variant border border-outline-variant/60">
           <span className="material-symbols-outlined text-[36px] text-primary animate-spin mb-2">
             progress_activity
           </span>
           <p className="text-xs">Loading open jobs...</p>
         </Card>
-      ) : filteredJobs.length === 0 ? (
+      ) : activeJobs.length === 0 ? (
         <Card className="text-center py-12 text-on-surface-variant border border-outline-variant/60">
           <span className="material-symbols-outlined text-[48px] text-outline mb-2">work_off</span>
           <h3 className="text-base font-bold text-on-surface">No open jobs found</h3>
           <p className="text-xs text-secondary mt-1">Try adjusting your search criteria or work mode filter.</p>
         </Card>
       ) : (
-        <div className="space-y-4">
-          {filteredJobs.map((job) => {
+        <div className={`space-y-4 transition-opacity duration-150 ${jobsLoading ? 'opacity-60 pointer-events-none' : 'opacity-100'}`}>
+          {activeJobs.map((job) => {
             const existingApp = getApplicationForJob(job.id)
             const hasApplied = Boolean(existingApp) || hasAppliedToJob(job.id)
             const existingStatusLabel = existingApp?.status ? toUIStatus(existingApp.status) : 'Applied'
@@ -297,6 +360,7 @@ export default function JobBoard() {
 
                   {/* Actions / Submission Status Box */}
                   <div className="shrink-0 flex flex-col sm:flex-row lg:flex-col items-start lg:items-end justify-center gap-2 border-t lg:border-t-0 pt-3 lg:pt-0 border-outline-variant/60">
+                    <SaveJobButton job={job} />
                     {hasApplied ? (
                       <div className="text-right space-y-1">
                         <Link
@@ -345,6 +409,79 @@ export default function JobBoard() {
               </Card>
             )
           })}
+        </div>
+      )}
+
+      {/* Server-side Pagination Bar */}
+      {jobsPagination.total > 0 && (
+        <div className="bg-surface-container-lowest border border-outline-variant/70 rounded-2xl px-4 py-3 shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-xs text-secondary flex-wrap">
+            <span>
+              Showing <strong className="text-on-surface">{rangeStart}–{rangeEnd}</strong> of{' '}
+              <strong className="text-on-surface">{jobsPagination.total}</strong> jobs
+            </span>
+            <div className="flex items-center gap-1.5 pl-3 border-l border-outline-variant/60">
+              <span className="text-[11px] font-medium">Per page:</span>
+              <select
+                value={limit}
+                onChange={(e) => updateQueryParams({ limit: Number(e.target.value) }, true)}
+                className="px-2 py-1 rounded-lg text-xs font-semibold bg-surface-container border border-outline-variant/60 text-on-surface outline-hidden cursor-pointer"
+              >
+                {PAGE_SIZE_OPTIONS.map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {jobsPagination.totalPages > 1 && (
+            <div className="flex items-center gap-1 flex-wrap">
+              <button
+                type="button"
+                onClick={() => handlePageChange(page - 1)}
+                disabled={!jobsPagination.hasPrevPage || jobsLoading}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-outline-variant/70 text-on-surface hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1 transition-colors"
+              >
+                <span className="material-symbols-outlined text-[15px]">chevron_left</span>
+                <span className="hidden sm:inline">Previous</span>
+              </button>
+
+              {pageNumbers.map((item) =>
+                typeof item === 'number' ? (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => handlePageChange(item)}
+                    disabled={jobsLoading}
+                    aria-current={item === page ? 'page' : undefined}
+                    className={`min-w-[32px] h-8 px-2 rounded-lg text-xs font-semibold transition-colors ${
+                      item === page
+                        ? 'bg-primary text-on-primary shadow-xs'
+                        : 'text-secondary hover:bg-surface-container border border-transparent hover:border-outline-variant/60'
+                    }`}
+                  >
+                    {item}
+                  </button>
+                ) : (
+                  <span key={item} className="px-1.5 text-xs text-outline select-none">
+                    …
+                  </span>
+                )
+              )}
+
+              <button
+                type="button"
+                onClick={() => handlePageChange(page + 1)}
+                disabled={!jobsPagination.hasNextPage || jobsLoading}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-outline-variant/70 text-on-surface hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1 transition-colors"
+              >
+                <span className="hidden sm:inline">Next</span>
+                <span className="material-symbols-outlined text-[15px]">chevron_right</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 

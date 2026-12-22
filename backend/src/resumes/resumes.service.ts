@@ -30,44 +30,63 @@ export class ResumesService {
       isPrimary?: boolean;
     },
   ) {
-    // 1. Enforce the per-account resume limit
-    const currentCount = await this.prisma.resume.count({ where: { userId } });
-    if (currentCount >= MAX_RESUMES) {
+    // 1. Fast pre-check before touching file storage
+    const preCheckCount = await this.prisma.resume.count({ where: { userId } });
+    if (preCheckCount >= MAX_RESUMES) {
       throw new BadRequestException(
         `Maximum limit of ${MAX_RESUMES} resumes reached. Please delete an older variant first.`,
       );
     }
 
-    // 2. Save file to storage
+    // 2. Save file to storage outside the DB lock
     const stored = await this.storage.saveFile(file.buffer, file.originalname);
+    const title = data?.title?.trim() || file.originalname;
 
-    const isFirst = currentCount === 0;
-    const shouldBePrimary = isFirst || Boolean(data?.isPrimary);
+    let resume;
+    try {
+      resume = await this.prisma.$transaction(async (tx) => {
+        // Lock the user row so concurrent uploads/primary changes serialize cleanly
+        await tx.$queryRaw`
+          SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE
+        `;
 
-    // If setting as primary, reset existing primaries
-    if (shouldBePrimary) {
-      await this.prisma.resume.updateMany({
-        where: { userId },
-        data: { isPrimary: false },
+        const currentCount = await tx.resume.count({ where: { userId } });
+        if (currentCount >= MAX_RESUMES) {
+          throw new BadRequestException(
+            `Maximum limit of ${MAX_RESUMES} resumes reached. Please delete an older variant first.`,
+          );
+        }
+
+        const isFirst = currentCount === 0;
+        const shouldBePrimary = isFirst || Boolean(data?.isPrimary);
+
+        if (shouldBePrimary) {
+          await tx.resume.updateMany({
+            where: { userId },
+            data: { isPrimary: false },
+          });
+        }
+
+        return tx.resume.create({
+          data: {
+            userId,
+            title,
+            fileName: stored.fileName,
+            fileUrl: stored.fileUrl,
+            fileKey: stored.fileKey,
+            fileSize: stored.fileSize,
+            targetRole: data?.targetRole || null,
+            isPrimary: shouldBePrimary,
+            parseStatus: 'PROCESSING',
+            parsedData: undefined,
+          },
+        });
       });
+    } catch (err) {
+      await this.storage.deleteFile(stored.fileKey).catch(() => null);
+      throw err;
     }
 
-    const title =data?.title?.trim() || file.originalname;
-
-    const resume = await this.prisma.resume.create({
-      data: {
-        userId,
-        title,
-        fileName: stored.fileName,
-        fileUrl: stored.fileUrl,
-        fileKey: stored.fileKey,
-        fileSize: stored.fileSize,
-        targetRole: data?.targetRole || null,
-        isPrimary: shouldBePrimary,
-        parseStatus: 'PROCESSING',
-        parsedData: undefined,
-      },
-    });
     try {
       await this.resumeQueue.add('parse-resume', {
         resumeId: resume.id,
@@ -93,30 +112,40 @@ export class ResumesService {
 
 
   async setPrimaryResume(resumeId: string, userId: string) {
-    const resume = await this.prisma.resume.findUnique({
-      where: { id: resumeId },
-    });
-    if (!resume) {
-      throw new NotFoundException('Resume not found');
-    }
-    if (resume.userId !== userId) {
-      throw new ForbiddenException('You do not have access to this resume');
-    }
+    return this.prisma.$transaction(async (tx) => {
+      // Lock the user row so concurrent primary switches cannot leave 0 or 2 primaries
+      await tx.$queryRaw`
+        SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE
+      `;
 
-    // Reset all others
-    await this.prisma.resume.updateMany({
-      where: { userId },
-      data: { isPrimary: false },
-    });
+      const resume = await tx.resume.findUnique({
+        where: { id: resumeId },
+      });
+      if (!resume) {
+        throw new NotFoundException('Resume not found');
+      }
+      if (resume.userId !== userId) {
+        throw new ForbiddenException('You do not have access to this resume');
+      }
 
-    return this.prisma.resume.update({
-      where: { id: resumeId },
-      data: { isPrimary: true },
+      await tx.resume.updateMany({
+        where: { userId },
+        data: { isPrimary: false },
+      });
+
+      return tx.resume.update({
+        where: { id: resumeId },
+        data: { isPrimary: true },
+      });
     });
   }
 
   async deleteResume(resumeId: string, userId: string) {
   const { fileKey, keepPdf } = await this.prisma.$transaction(async (tx) => {
+    // Lock User first (consistent lock order: User -> Resume) to avoid deadlocks with upload/setPrimary
+    await tx.$queryRaw`
+      SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE
+    `;
     await tx.$queryRaw`
       SELECT id FROM "Resume" WHERE id = ${resumeId} FOR UPDATE
     `;//lock this resume while checking whether this resume is being used in any application or not, if yes then we will not delete the pdf file from storage

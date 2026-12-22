@@ -72,6 +72,8 @@ export class AuthService {
         email: data.email,
         password: hashedPassword,
         role: data.role,
+        companyName:
+          data.role === 'RECRUITER' ? data.companyName?.trim() || null : null,
       },
     });
 
@@ -84,6 +86,7 @@ export class AuthService {
         name: user.name,
         email: user.email,
         role: user.role,
+        companyName: user.companyName,
         createdAt: user.createdAt,
       },
     };
@@ -114,6 +117,7 @@ export class AuthService {
         name: existingUser.name,
         email: existingUser.email,
         role: existingUser.role,
+        companyName: existingUser.companyName,
       },
     };
   }
@@ -167,6 +171,7 @@ export class AuthService {
         id: true,
         name: true,
         role: true,
+        companyName: true,
         createdAt: true,
         updatedAt: true,
         email: true,
@@ -367,7 +372,7 @@ export class AuthService {
     try {
       // Fetch fresh public repository metrics
       const reposRes = await fetch(
-        `https://api.github.com/users/${username}/repos?per_page=100&type=owner&sort=updated`,
+        `https://api.github.com/users/${encodeURIComponent(username)}/repos?per_page=100&type=owner&sort=updated`,
         {
           headers: {
             'User-Agent': 'HireLens-Verification-Engine',
@@ -423,7 +428,7 @@ export class AuthService {
     telemetry: Record<string, any> | null,
   ) {
     const resumes = await this.prisma.resume.findMany({
-      where: { userId },
+      where: { userId, parseStatus: 'COMPLETED' },
       select: { id: true, parsedData: true },
     });
 

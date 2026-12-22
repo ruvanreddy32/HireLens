@@ -25,6 +25,7 @@ import recruiterReducer, {
 } from './slices/recruiterSlice'
 import { canTransitionUIStatus } from '../utils/applicationStatus'
 import { api } from '../services/api'
+import { seekerApi } from './seekerApi'
 
 import jobSeekerReducer, {
   addResume as addResumeAction,
@@ -34,7 +35,9 @@ import jobSeekerReducer, {
   clearJobSeekerError as clearJobSeekerErrorAction,
   clearJobSeekerSuccess as clearJobSeekerSuccessAction,
   withdrawApplicationAsync,
+  savePersonalNoteAsync,
   fetchJobSeekerData,
+  fetchJobsPage,
   applyToJobAsync,
 } from './slices/jobSeekerSlice'
 
@@ -55,7 +58,9 @@ export const store = configureStore({
     ui: uiReducer,
     recruiter: recruiterReducer,
     jobSeeker: jobSeekerReducer,
+    [seekerApi.reducerPath]: seekerApi.reducer,
   },
+  middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(seekerApi.middleware),
 })
 
 export const useAppDispatch = () => useDispatch()
@@ -266,6 +271,10 @@ export function useJobSeekerStore() {
     (force = false) => dispatch(fetchJobSeekerData(force)),
     [dispatch]
   )
+  const fetchJobs = useCallback(
+    (params = {}) => dispatch(fetchJobsPage(params)),
+    [dispatch]
+  )
   const addResume = useCallback(
     (resumeData) => dispatch(addResumeAction(resumeData)),
     [dispatch]
@@ -290,6 +299,11 @@ export function useJobSeekerStore() {
       unwrapThunk(dispatch(withdrawApplicationAsync({ applicationId, reason }))),
     [dispatch]
   )
+  const savePersonalNote = useCallback(
+    ({ applicationId, noteText }) =>
+      unwrapThunk(dispatch(savePersonalNoteAsync({ applicationId, noteText }))),
+    [dispatch]
+  )
   const hasAppliedToJob = useCallback(
     (jobId) => jobSeeker.applications.some((app) => app.jobId === jobId),
     [jobSeeker.applications]
@@ -302,6 +316,8 @@ export function useJobSeekerStore() {
   return {
     resumes: jobSeeker.resumes,
     activeJobs: jobSeeker.activeJobs,
+    jobsPagination: jobSeeker.jobsPagination,
+    jobsLoading: jobSeeker.jobsLoading,
     applications: jobSeeker.applications,
     loading: jobSeeker.loading,
     applyingJobId: jobSeeker.applyingJobId,
@@ -310,6 +326,7 @@ export function useJobSeekerStore() {
     maxResumes: MAX_RESUMES,
 
     fetchData,
+    fetchJobs,
     addResume,
     deleteResume,
     setPrimaryResume,
@@ -318,6 +335,7 @@ export function useJobSeekerStore() {
     clearSuccess,
     applyToJob,
     withdrawApplication,
+    savePersonalNote,
     hasAppliedToJob,
     getApplicationForJob,
   }

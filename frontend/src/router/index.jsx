@@ -15,6 +15,7 @@ import ApplicationsPage from '../pages/jobseeker/ApplicationsPage'
 import CandidateRanking from '../pages/recruiter/CandidateRanking'
 import RecruiterDashboard from '../pages/recruiter/RecruiterDashboard'
 import JobManagement from '../pages/recruiter/JobManagement'
+import JobEditorPage from '../pages/recruiter/JobEditorPage'
 import CandidateAnalysis from '../pages/recruiter/CandidateAnalysis'
 import RecruiterAnalytics from '../pages/recruiter/RecruiterAnalytics'
 import ProfilePage from '../pages/profile/ProfilePage'
@@ -73,6 +74,8 @@ export const router = createBrowserRouter([
         children: [
           { path: '/recruiter/dashboard',             element: <RecruiterDashboard /> },
           { path: '/recruiter/jobs',                  element: <JobManagement /> },
+          { path: '/recruiter/jobs/new',              element: <JobEditorPage /> },
+          { path: '/recruiter/jobs/:id/edit',         element: <JobEditorPage /> },
           { path: '/recruiter/candidates',            element: <CandidateRanking /> },
           { path: '/recruiter/jobs/:id/candidates',   element: <CandidateRanking /> },
           { path: '/recruiter/candidates/:id',        element: <CandidateAnalysis /> },

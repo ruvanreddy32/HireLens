@@ -63,6 +63,21 @@ export const applicationIdParamSchema = z.object({
 });
 export type ApplicationIdParamInput = z.infer<typeof applicationIdParamSchema>;
 
+const followUpDateSchema = z.iso.date().refine((date) => !date.startsWith('0000-'), 'Invalid year');
+export const applicationFollowUpSchema = z.object({ dueOn: followUpDateSchema.nullable() });
+export type ApplicationFollowUpInput = z.infer<typeof applicationFollowUpSchema>;
+
+const activityItem = z.object({ applicationId: z.string(), jobTitle: z.string() });
+export const applicationActivitySchema = z.object({
+  updates: z.array(activityItem.extend({
+    id: z.number().int(),
+    previousStage: applicationStatusEnumSchema,
+    newStage: applicationStatusEnumSchema,
+    changedAt: isoDateTimeSchema,
+  })),
+  reminders: z.array(activityItem.extend({ dueOn: followUpDateSchema })),
+});
+
 export const withdrawApplicationSchema = z.object({
   reason: z.string().max(500).optional(),
 });
@@ -72,6 +87,17 @@ export const addCandidateNoteSchema = z.object({
   noteText: z.string().trim().min(1, 'Note text is required').max(2000),
 });
 export type AddCandidateNoteInput = z.infer<typeof addCandidateNoteSchema>;
+
+export const applicationPersonalNoteSchema = z.object({
+  noteText: z.string().trim().max(2000).nullable(),
+});
+export type ApplicationPersonalNoteInput = z.infer<typeof applicationPersonalNoteSchema>;
+
+export const applicationPersonalNoteResponseSchema = z.object({
+  noteText: z.string(),
+  updatedAt: isoDateTimeSchema,
+});
+export type ApplicationPersonalNoteResponse = z.infer<typeof applicationPersonalNoteResponseSchema>;
 
 export const applicationNoteResponseSchema = z.object({
   id: z.string(),
@@ -107,6 +133,7 @@ export const jobApplicationResponseSchema = z.object({
   updatedAt: isoDateTimeSchema,
   applicant: applicationApplicantSchema.optional(),
   notes: z.array(applicationNoteResponseSchema).optional(),
+  personalNote: applicationPersonalNoteResponseSchema.nullable().optional(),
   job: z
     .object({
       id: z.string(),

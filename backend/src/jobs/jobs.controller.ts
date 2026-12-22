@@ -12,6 +12,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Req,
   StreamableFile,
   UploadedFile,
@@ -23,6 +24,10 @@ import {
   AddCandidateNoteInput,
   applicationIdParamSchema,
   ApplicationIdParamInput,
+  applicationFollowUpSchema,
+  ApplicationFollowUpInput,
+  applicationPersonalNoteSchema,
+  ApplicationPersonalNoteInput,
   applicationParamsInput,
   applicationParamsSchema,
   applicationStatusInput,
@@ -31,6 +36,10 @@ import {
   createJobInput,
   jobIdInput,
   jobIdSchema,
+  ListJobCandidatesQueryInput,
+  listJobCandidatesQuerySchema,
+  ListJobsQueryInput,
+  listJobsQuerySchema,
   noteParamsSchema,
   NoteParamsInput,
   updateJobInput,
@@ -74,6 +83,35 @@ export class JobsController {
     return await this.jobsService.getMyApplications(req.user.userId);
   }
 
+  @Get('applications/activity')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('JOB_SEEKER')
+  getApplicationActivity(@Req() req: AuthenticatedRequest) {
+    return this.jobsService.getApplicationActivity(req.user.userId);
+  }
+
+  @Put('applications/:applicationId/follow-up')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('JOB_SEEKER')
+  setFollowUp(
+    @Req() req: AuthenticatedRequest,
+    @Param(new ZodValidationPipe(applicationIdParamSchema)) params: ApplicationIdParamInput,
+    @Body(new ZodValidationPipe(applicationFollowUpSchema)) body: ApplicationFollowUpInput,
+  ) {
+    return this.jobsService.setFollowUp(req.user.userId, params.applicationId, body.dueOn);
+  }
+
+  @Put('applications/:applicationId/personal-note')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('JOB_SEEKER')
+  setPersonalNote(
+    @Req() req: AuthenticatedRequest,
+    @Param(new ZodValidationPipe(applicationIdParamSchema)) params: ApplicationIdParamInput,
+    @Body(new ZodValidationPipe(applicationPersonalNoteSchema)) body: ApplicationPersonalNoteInput,
+  ) {
+    return this.jobsService.setPersonalNote(req.user.userId, params.applicationId, body.noteText);
+  }
+
   @Patch('applications/:applicationId/withdraw')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('JOB_SEEKER')
@@ -91,11 +129,64 @@ export class JobsController {
     );
   }
 
+  /**
+   * Stream the original application resume for job seeker preview/download.
+   */
+  @Get('applications/:applicationId/resume')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('JOB_SEEKER')
+  async getMyApplicationResume(
+    @Req() req: AuthenticatedRequest,
+    @Param(new ZodValidationPipe(applicationIdParamSchema))
+    params: ApplicationIdParamInput,
+  ) {
+    const stream = await this.jobsService.getMyApplicationResume(
+      params.applicationId,
+      req.user.userId,
+    );
+
+    return new StreamableFile(stream, {
+      type: 'application/pdf',
+      disposition: 'inline',
+    });
+  }
+
   @Get()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('JOB_SEEKER')
-  async getActiveJobs(@Req() req: AuthenticatedRequest) {
-    return this.jobsService.getActiveJobs(req.user.userId);
+  async getActiveJobs(
+    @Req() req: AuthenticatedRequest,
+    @Query(new ZodValidationPipe(listJobsQuerySchema)) query: ListJobsQueryInput,
+  ) {
+    return this.jobsService.getActiveJobs(req.user.userId, query);
+  }
+
+  @Get('saved')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('JOB_SEEKER')
+  getSavedJobs(@Req() req: AuthenticatedRequest) {
+    return this.jobsService.getSavedJobs(req.user.userId);
+  }
+
+  @Put(':jobId/saved')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('JOB_SEEKER')
+  saveJob(
+    @Req() req: AuthenticatedRequest,
+    @Param(new ZodValidationPipe(jobIdSchema)) params: jobIdInput,
+  ) {
+    return this.jobsService.saveJob(req.user.userId, params.jobId);
+  }
+
+  @Delete(':jobId/saved')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('JOB_SEEKER')
+  removeSavedJob(
+    @Req() req: AuthenticatedRequest,
+    @Param(new ZodValidationPipe(jobIdSchema)) params: jobIdInput,
+  ) {
+    return this.jobsService.removeSavedJob(req.user.userId, params.jobId);
   }
 
   @Get(':jobId')
@@ -174,6 +265,22 @@ export class JobsController {
     @Param(new ZodValidationPipe(jobIdSchema)) params: jobIdInput,
   ) {
     return this.jobsService.getJobRanking(params.jobId, req.user.userId);
+  }
+
+  @Get(':jobId/candidates')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('RECRUITER')
+  getJobCandidatesPaginated(
+    @Req() req: AuthenticatedRequest,
+    @Param(new ZodValidationPipe(jobIdSchema)) params: jobIdInput,
+    @Query(new ZodValidationPipe(listJobCandidatesQuerySchema))
+    query: ListJobCandidatesQueryInput,
+  ) {
+    return this.jobsService.getJobCandidatesPaginated(
+      params.jobId,
+      req.user.userId,
+      query,
+    );
   }
 
   @Get(':jobId/applications')

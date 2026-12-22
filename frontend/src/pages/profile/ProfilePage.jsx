@@ -18,7 +18,7 @@ export default function ProfilePage() {
   const {
     jobs,
     candidates,
-    fetchData: fetchRecruiterData,
+    fetchRecruiterData,
   } = useRecruiterStore()
 
   const [activeTab, setActiveTab] = useState(() => {
@@ -410,7 +410,11 @@ export default function ProfilePage() {
                           </span>
                         </div>
                         <p className="text-[11px] text-secondary mt-0.5">
-                          {user.githubProfile.publicRepos || 0} Original Repositories
+                          {user.githubProfile.publicRepoNames?.length ??
+                            user.githubProfile.repoNames?.length ??
+                            user.githubProfile.publicRepos ??
+                            0}{' '}
+                          Original Repositories
                           {user.githubProfile.lastSyncedAt && (
                             <span> • Synced {new Date(user.githubProfile.lastSyncedAt).toLocaleDateString()}</span>
                           )}
@@ -464,20 +468,6 @@ export default function ProfilePage() {
                       )}
                     </div>
                   </div>
-
-                  {user.githubProfile.topLanguages && user.githubProfile.topLanguages.length > 0 && (
-                    <div className="pt-2 border-t border-emerald-200/50 flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] text-secondary font-semibold">Primary Languages:</span>
-                      {user.githubProfile.topLanguages.map((tl) => (
-                        <span
-                          key={tl.language}
-                          className="px-2 py-0.5 rounded-md bg-white border border-emerald-200/80 text-[10px] font-semibold text-emerald-900 shadow-xs"
-                        >
-                          {tl.language} ({tl.repoCount})
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="p-4 rounded-xl border border-outline-variant/80 bg-surface-container-low space-y-3">

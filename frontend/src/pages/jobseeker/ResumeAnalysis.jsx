@@ -9,7 +9,7 @@ import { safeExternalUrl } from '../../utils/format'
 export default function ResumeAnalysis() {
   const { id } = useParams()
   const { setPageTitle } = useUIStore()
-  const { resumes, activeJobs, fetchData, loading } = useJobSeekerStore()
+  const { resumes, jobsPagination, fetchData, loading } = useJobSeekerStore()
 
   useEffect(() => {
     setPageTitle('Resume details')
@@ -134,7 +134,7 @@ export default function ResumeAnalysis() {
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold shadow-xs hover:opacity-90 transition-opacity"
           >
             <span className="material-symbols-outlined text-[16px]">work</span>
-            <span>Match with Open Jobs ({activeJobs.length})</span>
+            <span>Match with Open Jobs ({jobsPagination.total})</span>
           </Link>
         </div>
       </div>

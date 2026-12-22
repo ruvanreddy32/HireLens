@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ConflictException,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -11,10 +12,12 @@ import {
   ALLOWED_STATUS_TRANSITIONS,
   readRankingConfig,
   type createJobInput,
+  type ListJobCandidatesQueryInput,
+  type ListJobsQueryInput,
   type updateJobInput,
 } from '@hirelens/contracts';
 import 'multer';
-import { ApplicationStatus, type Prisma, type Resume } from '@prisma/client';
+import { ApplicationStatus, Prisma, type Resume } from '@prisma/client';
 import { MlService } from 'src/ml/ml.service';
 import { type RankingInput } from '../ml/ml.types';
 import { orderApplications, rankingInput } from './ranking';
@@ -36,6 +39,13 @@ export class JobsService {
     const minExperience = data.minExperience ?? 0;
     if (data.maxExperience !== undefined && data.maxExperience < minExperience) {
       throw new BadRequestException('Maximum experience cannot be less than minimum experience');
+    }
+    if (
+      data.minSalary !== undefined &&
+      data.maxSalary !== undefined &&
+      data.maxSalary < data.minSalary
+    ) {
+      throw new BadRequestException('Maximum salary cannot be less than minimum salary');
     }
     const status =
       data.status ?? (data.isActive === false ? 'PAUSED' : 'ACTIVE');
@@ -231,16 +241,70 @@ export class JobsService {
     };
   }
 
-  async getActiveJobs(userId?: string) {
-    const [jobs, completedResumes] = await Promise.all([
+  async getActiveJobs(userId?: string, query?: Partial<ListJobsQueryInput>) {
+    const page = Math.max(1, Number(query?.page ?? 1));
+    const limit = Math.min(50, Math.max(1, Number(query?.limit ?? 10)));
+    const skip = (page - 1) * limit;
+    const trimmedSearch = query?.search?.trim() || '';
+    const workMode = query?.workMode;
+    const sortBy = query?.sortBy === 'SALARY' ? 'SALARY' : 'NEWEST';
+
+    const where: Prisma.JobWhereInput = {
+      status: 'ACTIVE',
+      isActive: true,
+      ...(workMode ? { workMode } : {}),
+    };
+
+    if (trimmedSearch) {
+      const pattern = `%${trimmedSearch}%`;
+      const matchingRows = await this.prisma.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`
+          SELECT "id"
+          FROM "Job"
+          WHERE "status" = 'ACTIVE'
+            AND "isActive" = true
+            AND (
+              "title" ILIKE ${pattern}
+              OR COALESCE("location", '') ILIKE ${pattern}
+              OR EXISTS (
+                SELECT 1
+                FROM unnest("requiredSkills") AS skill
+                WHERE skill ILIKE ${pattern}
+              )
+            )
+        `,
+      );
+      const matchedIds = matchingRows.map((row) => row.id);
+
+      if (matchedIds.length === 0) {
+        return {
+          items: [],
+          pagination: {
+            page,
+            limit,
+            total: 0,
+            totalPages: 0,
+            hasNextPage: false,
+            hasPrevPage: false,
+          },
+        };
+      }
+
+      where.id = { in: matchedIds };
+    }
+
+    const orderBy: Prisma.JobOrderByWithRelationInput[] =
+      sortBy === 'SALARY'
+        ? [{ maxSalary: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }]
+        : [{ createdAt: 'desc' }];
+
+    const [total, jobs, completedResumes] = await Promise.all([
+      this.prisma.job.count({ where }),
       this.prisma.job.findMany({
-        where: {
-          status: 'ACTIVE',
-          isActive: true,
-        },
-        orderBy: {
-          createdAt: 'desc',
-        },
+        where,
+        orderBy,
+        skip,
+        take: limit,
       }),
       this.getCompletedUserResumes(userId),
     ]);
@@ -248,28 +312,32 @@ export class JobsService {
     const primaryResume = completedResumes.find((r) => r.isPrimary);
     const primaryOnly = primaryResume ? [primaryResume] : [];
 
-    const enriched = await Promise.all(
-      jobs.map(async (job) => ({
-        ...job,
-        relevance: await this.evaluateJobRelevanceWithMl(job, primaryOnly),
-      })),
+    const items = await Promise.all(
+      jobs.map(async (job) => {
+        const { _rankScore, ...publicRel } = await this.evaluateJobRelevanceWithMl(
+          job,
+          primaryOnly,
+        );
+        return {
+          ...job,
+          relevance: publicRel,
+        };
+      }),
     );
 
-    if (primaryOnly.length > 0) {
-      const tierWeight = { HIGHLY_RELEVANT: 3, RELEVANT: 2, LOW: 1, UNRATED: 0 };
-      enriched.sort((a, b) => {
-        const tierDiff = tierWeight[b.relevance.tier] - tierWeight[a.relevance.tier];
-        if (tierDiff !== 0) return tierDiff;
-        const scoreDiff = b.relevance._rankScore - a.relevance._rankScore;
-        if (scoreDiff !== 0) return scoreDiff;
-        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-      });
-    }
+    const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
 
-    return enriched.map(({ relevance: { _rankScore, ...publicRel }, ...job }) => ({
-      ...job,
-      relevance: publicRel,
-    }));
+    return {
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1,
+      },
+    };
   }
 
   async getJob(
@@ -459,39 +527,54 @@ export class JobsService {
     };
 
     let submission: Awaited<ReturnType<typeof createApplication>>;
-    if (resumeId) {
-      submission = await this.prisma.$transaction(async (tx) => {
-        // Hold the row until the application stores its reference to the PDF.
-        const [resume] = await tx.$queryRaw<
-          Pick<Resume, 'id' | 'userId' | 'fileKey' | 'fileName' | 'fileUrl'>[]
-        >`
-          SELECT id, "userId", "fileKey", "fileName", "fileUrl"
-          FROM "Resume"
-          WHERE id = ${resumeId}
-          FOR KEY SHARE
-        `;
+    let uploadedFileKey: string | null = null;
+    try {
+      if (resumeId) {
+        submission = await this.prisma.$transaction(async (tx) => {
+          // Hold the row until the application stores its reference to the PDF.
+          const [resume] = await tx.$queryRaw<
+            Pick<Resume, 'id' | 'userId' | 'fileKey' | 'fileName' | 'fileUrl'>[]
+          >`
+            SELECT id, "userId", "fileKey", "fileName", "fileUrl"
+            FROM "Resume"
+            WHERE id = ${resumeId}
+            FOR KEY SHARE
+          `;
 
-        if (!resume) {
-          throw new NotFoundException('Resume not found');
-        }
-        if (resume.userId !== applicantId) {
-          throw new ForbiddenException(
-            'You do not have permission to use this resume',
-          );
-        }
+          if (!resume) {
+            throw new NotFoundException('Resume not found');
+          }
+          if (resume.userId !== applicantId) {
+            throw new ForbiddenException(
+              'You do not have permission to use this resume',
+            );
+          }
 
-        return createApplication(tx, resume, resume.id);
-      });
-    } else if (file) {
-      const stored = await this.storage.saveFile(
-        file.buffer,
-        file.originalname,
-      );
-      submission = await createApplication(this.prisma, stored, null);
-    } else {
-      throw new BadRequestException(
-        'Either a resume file or resumeId is required',
-      );
+          return createApplication(tx, resume, resume.id);
+        });
+      } else if (file) {
+        const stored = await this.storage.saveFile(
+          file.buffer,
+          file.originalname,
+        );
+        uploadedFileKey = stored.fileKey;
+        submission = await createApplication(this.prisma, stored, null);
+      } else {
+        throw new BadRequestException(
+          'Either a resume file or resumeId is required',
+        );
+      }
+    } catch (err) {
+      if (uploadedFileKey) {
+        await this.storage.deleteFile(uploadedFileKey).catch(() => null);
+      }
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        throw new ConflictException('You have already applied for this job');
+      }
+      throw err;
     }
 
     const { application, fileKey, fileName } = submission;
@@ -555,8 +638,8 @@ export class JobsService {
 
     const currentParsed = (application.parsedInfo as Record<string, any>) || {};
 
-    return this.prisma.jobApplication.update({
-      where: { id: applicationId },
+    const result = await this.prisma.jobApplication.updateMany({
+      where: { id: applicationId, status: application.status },
       data: {
         status: ApplicationStatus.WITHDRAWN,
         parsedInfo: {
@@ -565,6 +648,15 @@ export class JobsService {
           withdrawnAt: new Date().toISOString(),
         },
       },
+    });
+    if (result.count === 0) {
+      throw new ConflictException(
+        'Application status changed before your withdrawal. Please refresh and try again.',
+      );
+    }
+
+    return this.prisma.jobApplication.findUnique({
+      where: { id: applicationId },
     });
   }
 
@@ -593,6 +685,140 @@ export class JobsService {
       rankingConfig: config,
       effectiveWeights: batch.effective_weights,
       candidates: orderApplications(applications, inputs, batch.items),
+    };
+  }
+
+  async getJobCandidatesPaginated(
+    jobId: string,
+    recruiterId: string,
+    query?: Partial<ListJobCandidatesQueryInput>,
+  ) {
+    const job = await this.prisma.job.findUnique({
+      where: { id: jobId },
+      select: {
+        id: true,
+        recruiterId: true,
+        rankingConfig: true,
+        requiredSkills: true,
+        preferredSkills: true,
+      },
+    });
+    if (!job) throw new NotFoundException('Job not found');
+    if (job.recruiterId !== recruiterId) {
+      throw new ForbiddenException('Forbidden to access this resource');
+    }
+
+    const page = Math.max(1, Number(query?.page ?? 1));
+    const limit = Math.min(50, Math.max(1, Number(query?.limit ?? 10)));
+    const offset = (page - 1) * limit;
+    const trimmedSearch = query?.search?.trim().toLowerCase() || '';
+    const statusFilter = query?.status;
+    const tierFilter = query?.tier;
+
+    // Aggregate stage counts across the whole job
+    const [grouped, applications] = await Promise.all([
+      this.prisma.jobApplication.groupBy({
+        by: ['status'],
+        where: { jobId },
+        _count: { status: true },
+      }),
+      this.prisma.jobApplication.findMany({
+        where: { jobId },
+        select: {
+          id: true,
+          jobId: true,
+          applicantId: true,
+          status: true,
+          skillsScore: true,
+          experienceScore: true,
+          projectScore: true,
+          proofOfWorkScore: true,
+          createdAt: true,
+          parsedInfo: true,
+          applicant: {
+            select: { name: true, email: true },
+          },
+        },
+      }),
+    ]);
+
+    const stageCounts = {
+      all: 0,
+      APPLIED: 0,
+      PROCESSING: 0,
+      REVIEWING: 0,
+      SHORTLISTED: 0,
+      INTERVIEWING: 0,
+      REJECTED: 0,
+      WITHDRAWN: 0,
+    };
+    for (const row of grouped) {
+      stageCounts[row.status] = row._count.status;
+      stageCounts.all += row._count.status;
+    }
+
+    const rankingConfig = readRankingConfig(job.rankingConfig);
+    const inputs = applications.map(rankingInput);
+    const batch = await this.mlService.reweightCandidates(
+      rankingConfig,
+      [...job.requiredSkills, ...job.preferredSkills].some((skill) => Boolean(skill.trim())),
+      inputs.filter((input): input is RankingInput => typeof input !== 'string'),
+    );
+    const ordered = orderApplications(applications, inputs, batch.items);
+    const appById = new Map(applications.map((app) => [app.id, app]));
+
+    const filtered = ordered
+      .map((ranked) => {
+        const app = appById.get(ranked.applicationId);
+        if (!app) return null;
+        return {
+          id: app.id,
+          jobId: app.jobId,
+          applicantId: app.applicantId,
+          applicantName: app.applicant.name,
+          applicantEmail: app.applicant.email,
+          status: app.status,
+          skillsScore: app.skillsScore,
+          experienceScore: app.experienceScore,
+          projectScore: app.projectScore,
+          proofOfWorkScore: app.proofOfWorkScore,
+          evaluationStatus: ranked.evaluationStatus,
+          failedSections: ranked.failedSections,
+          matchScore: ranked.matchScore,
+          tier: ranked.tier,
+          rank: ranked.rank,
+          createdAt: app.createdAt.toISOString(),
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => {
+        if (!row) return false;
+        if (statusFilter && row.status !== statusFilter) return false;
+        if (tierFilter && row.tier !== tierFilter) return false;
+        if (trimmedSearch) {
+          const matchesName = row.applicantName.toLowerCase().includes(trimmedSearch);
+          const matchesEmail = row.applicantEmail.toLowerCase().includes(trimmedSearch);
+          if (!matchesName && !matchesEmail) return false;
+        }
+        return true;
+      });
+
+    const total = filtered.length;
+    const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+    const items = filtered.slice(offset, offset + limit);
+
+    return {
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1,
+      },
+      stageCounts,
+      rankingConfig,
+      effectiveWeights: batch.effective_weights,
     };
   }
 
@@ -671,7 +897,7 @@ export class JobsService {
     return application;
   }
 
-  // Read the original PDF recorded for this application.
+  // Read the original PDF recorded for this application (recruiter access).
   async getApplicationResume(
     jobId: string,
     applicationId: string,
@@ -682,6 +908,34 @@ export class JobsService {
       jobId,
       applicationId,
     );
+
+    const parsedInfo = application.parsedInfo as { fileKey?: unknown } | null;
+    const storedApplicationKey = parsedInfo?.fileKey;
+    const fileKey =
+      application.resume?.fileKey ||
+      (typeof storedApplicationKey === 'string' ? storedApplicationKey : null);
+
+    if (!fileKey) {
+      throw new NotFoundException('Resume document file not found on storage');
+    }
+
+    return this.storage.getFileStream(fileKey);
+  }
+
+  // Read the original PDF recorded for a job seeker's own application.
+  async getMyApplicationResume(applicationId: string, applicantId: string) {
+    const application = await this.prisma.jobApplication.findUnique({
+      where: { id: applicationId },
+      select: {
+        applicantId: true,
+        parsedInfo: true,
+        resume: { select: { fileKey: true } },
+      },
+    });
+
+    if (!application || application.applicantId !== applicantId) {
+      throw new NotFoundException('Application not found');
+    }
 
     const parsedInfo = application.parsedInfo as { fileKey?: unknown } | null;
     const storedApplicationKey = parsedInfo?.fileKey;
@@ -739,9 +993,18 @@ export class JobsService {
         );
       }
 
-    return this.prisma.jobApplication.update({
-      where: { id: applicationId },
+    const result = await this.prisma.jobApplication.updateMany({
+      where: { id: applicationId, status: application.status },
       data: { status },
+    });
+    if (result.count === 0) {
+      throw new ConflictException(
+        'Application status changed concurrently. Please refresh and try again.',
+      );
+    }
+
+    return this.prisma.jobApplication.findUnique({
+      where: { id: applicationId },
     });
   }
 
@@ -795,15 +1058,111 @@ export class JobsService {
   ) {
     const note = await this.prisma.applicationNote.findUnique({
       where: { id: noteId },
+      include: {
+        application: {
+          select: { jobId: true, job: { select: { recruiterId: true } } },
+        },
+      },
     });
-    if (!note || note.applicationId!=applicationId) {
+    if (
+      !note ||
+      note.applicationId !== applicationId ||
+      note.application.jobId !== jobId
+    ) {
       throw new NotFoundException('Note not found');
     }
-    if (note.authorId !== recruiterId) {
+    if (note.application.job.recruiterId !== recruiterId || note.authorId !== recruiterId) {
       throw new ForbiddenException('You can only delete your own notes');
     }
 
     return this.prisma.applicationNote.delete({ where: { id: noteId } });
+  }
+
+  async getApplicationActivity(applicantId: string) {
+    const where = { application: { applicantId } };
+    const application = { select: { job: { select: { title: true } } } };
+    const [updates, reminders] = await Promise.all([
+      this.prisma.applicationStageUpdate.findMany({
+        where, include: { application },
+        orderBy: [{ changedAt: 'desc' }, { id: 'desc' }], take: 10,
+      }),
+      this.prisma.applicationFollowUp.findMany({
+        where, include: { application },
+        orderBy: [{ dueOn: 'asc' }, { applicationId: 'asc' }],
+      }),
+    ]);
+    return {
+      updates: updates.map(({ application, ...update }) => ({ ...update, jobTitle: application.job.title })),
+      reminders: reminders.map(({ applicationId, dueOn, application }) => ({
+        applicationId, jobTitle: application.job.title, dueOn: dueOn.toISOString().slice(0, 10),
+      })),
+    };
+  }
+
+  async setFollowUp(applicantId: string, applicationId: string, dueOn: string | null) {
+    const application = await this.prisma.jobApplication.findFirst({
+      where: { id: applicationId, applicantId }, select: { id: true },
+    });
+    if (!application) throw new NotFoundException('Application unavailable');
+
+    if (dueOn === null) {
+      await this.prisma.applicationFollowUp.deleteMany({ where: { applicationId } });
+    } else {
+      const date = new Date(`${dueOn}T00:00:00.000Z`);
+      await this.prisma.applicationFollowUp.upsert({
+        where: { applicationId }, create: { applicationId, dueOn: date }, update: { dueOn: date },
+      });
+    }
+    return { dueOn };
+  }
+
+  async setPersonalNote(applicantId: string, applicationId: string, noteText: string | null) {
+    const application = await this.prisma.jobApplication.findFirst({
+      where: { id: applicationId, applicantId },
+      select: { id: true },
+    });
+    if (!application) throw new NotFoundException('Application unavailable');
+
+    const trimmed = noteText?.trim() || '';
+    if (!trimmed) {
+      await this.prisma.applicationPersonalNote.deleteMany({ where: { applicationId } });
+      return null;
+    }
+
+    const saved = await this.prisma.applicationPersonalNote.upsert({
+      where: { applicationId },
+      create: { applicationId, noteText: trimmed },
+      update: { noteText: trimmed },
+      select: { noteText: true, updatedAt: true },
+    });
+    return saved;
+  }
+
+  async getSavedJobs(userId: string) {
+    const bookmarks = await this.prisma.savedJob.findMany({
+      where: { userId, job: { status: { not: 'DRAFT' } } },
+      select: { job: { select: { id: true, title: true, location: true, status: true, workMode: true } } },
+      orderBy: [{ createdAt: 'desc' }, { jobId: 'asc' }],
+    });
+    return bookmarks.map(({ job }) => job);
+  }
+
+  async saveJob(userId: string, jobId: string) {
+    const job = await this.prisma.job.findFirst({
+      where: { id: jobId, status: { not: 'DRAFT' } },
+      select: { id: true },
+    });
+    if (!job) throw new NotFoundException('Job unavailable');
+    await this.prisma.savedJob.createMany({
+      data: [{ userId, jobId }],
+      skipDuplicates: true,
+    });
+    return { saved: true };
+  }
+
+  async removeSavedJob(userId: string, jobId: string) {
+    await this.prisma.savedJob.deleteMany({ where: { userId, jobId } });
+    return { saved: false };
   }
 
   async getMyApplications(applicantId: string) {
@@ -812,6 +1171,12 @@ export class JobsService {
         applicantId,
       },
       include: {
+        personalNote: {
+          select: {
+            noteText: true,
+            updatedAt: true,
+          },
+        },
         job: {
           select: {
             id: true,

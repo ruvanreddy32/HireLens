@@ -1,661 +1,188 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuthStore } from '../../store/authStore'
 import { useUIStore } from '../../store/uiStore'
-import { useJobSeekerStore } from '../../store/jobSeekerStore'
-import { calculateMarketSkillCoverage } from '../../utils/skillsCoverage'
-import { formatSalaryRange, formatWorkMode, formatEmploymentType, getInitials } from '../../utils/format'
-
-import Card from '../../components/ui/Card'
-import SectionHeader from '../../components/ui/SectionHeader'
-import RelevanceBadge from '../../components/ui/RelevanceBadge'
+import { useApplicationActivityQuery, useApplicationsQuery, useResumesQuery, useSavedJobsQuery } from '../../store/seekerApi'
+import Icon from '../../components/ui/Icon'
+import './Dashboard.css'
+import FollowUpReminder from '../../components/jobseeker/FollowUpReminder'
+import SaveJobButton from '../../components/jobseeker/SaveJobButton'
+import ResumePdfButton from '../../components/ui/ResumePdfButton'
 import StatusBadge from '../../components/ui/StatusBadge'
+import { submittedResumeName, toUIStatus } from '../../utils/applicationStatus'
+import { formatWorkMode } from '../../utils/format'
 
-// ─── Sub-components ───────────────────────────────────────────────
+const panel = 'min-w-0 rounded-2xl border border-outline-variant/70 bg-surface-container-lowest p-5 sm:p-6'
+const heading = 'font-editorial text-[1.55rem] font-semibold leading-tight tracking-tight text-on-surface'
+const textLink = 'focus-ring rounded text-sm font-semibold text-primary hover:underline'
+const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 
-function WelcomeHero({ user, activeAppCount }) {
-  const hour = new Date().getHours()
-  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
-  const firstName = user?.name ? user.name.split(' ')[0] : 'Job Seeker'
-
-  return (
-    <Card className="bg-gradient-to-r from-surface-container-lowest via-surface-container-lowest to-surface-container-low border border-outline-variant/80 shadow-card">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-primary text-on-primary font-bold text-base flex items-center justify-center shadow-subtle shrink-0">
-            {getInitials(user?.name, 'JS')}
-          </div>
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-xl font-bold text-on-surface tracking-tight">
-                {greeting}, {firstName}
-              </h1>
-              {activeAppCount > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-primary border border-blue-200/80">
-                  {activeAppCount} Active {activeAppCount === 1 ? 'Application' : 'Applications'}
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-on-surface-variant mt-0.5">
-              Here are your top matching jobs and application updates.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 self-start sm:self-auto shrink-0">
-          <Link
-            to="/resume"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container text-on-surface text-xs font-semibold border border-outline-variant transition-colors"
-          >
-            <span className="material-symbols-outlined text-[16px] text-primary">description</span>
-            Manage Resumes
-          </Link>
-          <Link
-            to="/jobs"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:opacity-90 text-on-primary text-xs font-semibold shadow-xs transition-opacity"
-          >
-            <span className="material-symbols-outlined text-[16px]">search</span>
-            Explore Roles
-          </Link>
-        </div>
-      </div>
-    </Card>
-  )
-}
-
-function KpiStatsStrip({ stats }) {
-  const items = [
-    {
-      label: 'Active Applications',
-      value: stats.activeApplications,
-      subtext: stats.activeApplications > 0 ? 'In active hiring pipeline' : 'No active applications',
-      icon: 'send',
-      iconBg: 'bg-blue-50 text-primary',
-    },
-    {
-      label: 'Open Jobs',
-      value: stats.jobMatches,
-      subtext: `${stats.jobMatches} open ${stats.jobMatches === 1 ? 'role' : 'roles'} available`,
-      icon: 'auto_awesome',
-      iconBg: 'bg-emerald-50 text-emerald-600',
-    },
-    {
-      label: 'In Review & Interview',
-      value: stats.inReviewCount,
-      subtext:
-        stats.inReviewCount > 0
-          ? 'Being reviewed or interviewed'
-          : stats.activeApplications > 0
-          ? 'Submitted, awaiting review'
-          : 'No active applications',
-      icon: 'hourglass_top',
-      iconBg: 'bg-amber-50 text-amber-700',
-    },
-    {
-      label: 'Relevant Jobs',
-      value: stats.relevantJobsCount,
-      subtext: stats.relevantSubtext,
-      icon: 'verified',
-      iconBg: 'bg-indigo-50 text-indigo-700',
-    },
-  ]
-
-  return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-      {items.map((item) => (
-        <Card
-          key={item.label}
-          className="p-4 sm:p-5 flex flex-col justify-between border border-outline-variant/70 shadow-card hover:border-primary/30 transition-all"
-        >
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-medium text-on-surface-variant">{item.label}</span>
-            <div className={`w-8 h-8 rounded-lg ${item.iconBg} flex items-center justify-center shrink-0`}>
-              <span className="material-symbols-outlined text-[18px]">{item.icon}</span>
-            </div>
-          </div>
-          <div>
-            <div className="text-2xl font-bold text-on-surface tracking-tight">{item.value}</div>
-            <p className="text-[11px] font-medium text-secondary mt-0.5 truncate">{item.subtext}</p>
-          </div>
-        </Card>
-      ))}
-    </div>
-  )
-}
-
-function MatchedRolesSection({ jobs, totalMatches, hasPrimaryCompletedResume, primaryResumeTitle }) {
-  return (
-    <div className="space-y-3.5">
-      <SectionHeader
-        title="Top Relevant Opportunities"
-        subtitle={
-          hasPrimaryCompletedResume
-            ? `Top ${Math.min(5, jobs.length || 5)} roles relevant to your primary resume${primaryResumeTitle ? ` (${primaryResumeTitle})` : ''}`
-            : 'Upload and parse a primary resume to see relevant roles here'
-        }
-        right={
-          <Link
-            to="/jobs"
-            className="text-primary text-xs font-semibold hover:underline inline-flex items-center gap-1"
-          >
-            <span>View All ({totalMatches})</span>
-            <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-          </Link>
-        }
-      />
-
-      {jobs.length === 0 ? (
-        <Card className="text-center py-10 text-on-surface-variant border border-outline-variant/60 space-y-2">
-          <div className="w-12 h-12 rounded-xl bg-surface-container flex items-center justify-center mx-auto text-outline mb-1">
-            <span className="material-symbols-outlined text-[24px]">
-              {hasPrimaryCompletedResume ? 'work_outline' : 'description'}
-            </span>
-          </div>
-          <p className="text-sm font-semibold text-on-surface">
-            {hasPrimaryCompletedResume
-              ? 'No relevant openings found for your primary resume yet'
-              : 'No parsed primary resume yet'}
-          </p>
-          <p className="text-xs text-secondary max-w-md mx-auto">
-            {hasPrimaryCompletedResume
-              ? 'You can still browse all open positions on the job board or switch your primary resume.'
-              : 'Upload a resume (or wait for parsing to complete) to see roles tailored to your primary profile.'}
-          </p>
-          <div className="pt-2 flex items-center justify-center gap-2.5 flex-wrap">
-            {!hasPrimaryCompletedResume && (
-              <Link
-                to="/resume"
-                className="px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold hover:opacity-90 transition-opacity"
-              >
-                Manage Resumes
-              </Link>
-            )}
-            <Link
-              to="/jobs"
-              className="px-3.5 py-2 rounded-xl border border-outline-variant text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors"
-            >
-              Browse All Open Jobs
-            </Link>
-          </div>
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {jobs.map((job) => (
-            <Card
-              key={job.id}
-              className="p-4 sm:p-5 border border-outline-variant/70 shadow-card hover:border-primary/40 hover:shadow-card-hover transition-all duration-200"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div className="flex items-start gap-3.5">
-                  <div
-                    className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-base shrink-0 shadow-subtle ${job.companyColor}`}
-                  >
-                    {job.companyInitial}
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-sm font-bold text-on-surface hover:text-primary transition-colors">
-                        {job.title}
-                      </h3>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-surface-container text-secondary">
-                        {job.workType}
-                      </span>
-                    </div>
-                    <p className="text-xs text-on-surface-variant font-medium">
-                      {job.company} • {job.location}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
-                  {job.relevance?.label ? (
-                    <RelevanceBadge relevance={job.relevance} />
-                  ) : !job.hasCompletedResume ? (
-                    <span className="text-[10px] font-semibold text-secondary bg-surface-container px-2.5 py-1 rounded-full border border-outline-variant/60">
-                      Upload Resume
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-
-              {job.hasCompletedResume && job.relevance?.totalRequired > 0 && job.relevance?.matchedCount > 0 && (
-                <p className="text-[11px] font-medium text-secondary mt-2">
-                  Matches <strong className="text-on-surface">{job.relevance.matchedCount}</strong> of {job.relevance.totalRequired} required skills
-                </p>
-              )}
-
-              {/* Skill chips */}
-              {job.skills && job.skills.length > 0 && (
-                <div className="flex items-center gap-1.5 flex-wrap pt-2">
-                  <span className="text-[11px] font-medium text-secondary mr-1">Skills:</span>
-                  {job.skills.slice(0, 4).map((skill) => (
-                    <span
-                      key={skill}
-                      className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-surface-container-low text-on-surface-variant border border-outline-variant/60"
-                    >
-                      {skill}
-                    </span>
-                  ))}
-                  {job.skills.length > 4 && (
-                    <span className="text-[10px] text-secondary">+{job.skills.length - 4} more</span>
-                  )}
-                </div>
-              )}
-
-              {/* Bottom Row: Salary + CTA */}
-              <div className="flex items-center justify-between pt-3 mt-1 border-t border-outline-variant/50 text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-[16px] text-emerald-600">
-                    payments
-                  </span>
-                  <span className="font-semibold text-on-surface">{job.salary}</span>
-                </div>
-                <Link
-                  to={`/jobs/${job.id}`}
-                  className="px-3.5 py-1.5 rounded-lg bg-primary hover:opacity-90 text-on-primary font-semibold text-xs transition-opacity flex items-center gap-1 shadow-subtle"
-                >
-                  <span>View Details &amp; Apply</span>
-                  <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-                </Link>
-              </div>
-            </Card>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-import { toBackendStatus, toUIStatus } from '../../utils/applicationStatus'
-
-function ApplicationStageStepper({ status }) {
-  const uiStatus = toUIStatus(toBackendStatus(status))
-  const isRejected = uiStatus === 'Rejected'
-  const isWithdrawn = uiStatus === 'Withdrawn'
-  const isInterviewing = uiStatus === 'Interviewing'
-  const isShortlisted = uiStatus === 'Shortlisted' || isInterviewing
-  const isReviewing = uiStatus === 'Under Review' || isShortlisted
-
-  if (isWithdrawn) {
+function QueryNotice({ query, label }) {
+  if (query.isError) {
     return (
-      <div className="inline-flex items-center gap-1.5 text-xs text-secondary bg-surface-container px-2.5 py-1 rounded-lg border border-outline-variant/70">
-        <span className="material-symbols-outlined text-[14px]">unpublished</span>
-        <span className="font-semibold text-[11px]">Withdrawn</span>
-      </div>
+      <p role="alert" className="py-3 text-sm text-secondary">
+        Couldn’t load {label}. <button type="button" onClick={query.refetch} className={textLink}>Try again</button>
+      </p>
     )
   }
-
-  if (isRejected) {
-    return (
-      <div className="inline-flex items-center gap-1.5 text-xs text-red-600 bg-red-50/80 px-2.5 py-1 rounded-lg border border-red-200/80">
-        <span className="material-symbols-outlined text-[14px]">cancel</span>
-        <span className="font-semibold text-[11px]">Role Closed / Not Selected</span>
-      </div>
-    )
-  }
-
-  const steps = [
-    { label: 'Submitted', done: uiStatus !== 'Evaluating' },
-    { label: 'Under Review', done: isReviewing },
-    { label: 'Shortlisted', done: isShortlisted },
-    { label: 'Interviewing', done: isInterviewing },
-  ]
-
-  return (
-    <div className="flex items-center gap-2 text-[11px] flex-wrap">
-      {steps.map((step, idx) => (
-        <div key={step.label} className="flex items-center gap-1.5">
-          <div
-            className={`flex items-center gap-1 px-2.5 py-0.5 rounded-md font-semibold ${
-              step.done
-                ? 'bg-blue-50 text-primary border border-blue-200/80'
-                : 'bg-surface-container text-secondary/60 border border-outline-variant/50'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[13px]">
-              {step.done ? 'check_circle' : 'radio_button_unchecked'}
-            </span>
-            <span>{step.label}</span>
-          </div>
-          {idx < steps.length - 1 && (
-            <span className="text-secondary/40 font-bold">›</span>
-          )}
-        </div>
-      ))}
-    </div>
-  )
+  if (!query.currentData) return <p role="status" className="py-3 text-sm text-secondary">Loading {label}…</p>
+  return null
 }
-
-function ApplicationPipelineSection({ applications }) {
-  return (
-    <div className="space-y-3.5">
-      <SectionHeader
-        title="My Applications"
-        subtitle="Live status updates across your submitted applications"
-        right={
-          <Link
-            to="/applications"
-            className="text-primary text-xs font-semibold hover:underline inline-flex items-center gap-1"
-          >
-            <span>View All ({applications.length})</span>
-            <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-          </Link>
-        }
-      />
-
-      {applications.length === 0 ? (
-        <Card className="text-center py-10 text-on-surface-variant border border-outline-variant/60 space-y-2">
-          <div className="w-12 h-12 rounded-xl bg-surface-container flex items-center justify-center mx-auto text-outline mb-1">
-            <span className="material-symbols-outlined text-[24px]">send</span>
-          </div>
-          <p className="text-sm font-semibold text-on-surface">No submitted applications yet</p>
-          <p className="text-xs text-secondary max-w-sm mx-auto">
-            Apply to top-matched roles with your tailored resume variants to track real-time hiring stages here.
-          </p>
-          <Link
-            to="/jobs"
-            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-semibold hover:opacity-90 transition-opacity mt-2"
-          >
-            Browse Open Roles
-          </Link>
-        </Card>
-      ) : (
-        <Card padding={false} className="border border-outline-variant/70 shadow-card overflow-hidden">
-          <div className="divide-y divide-outline-variant/50">
-            {applications.slice(0, 4).map((app) => (
-              <div
-                key={app.id}
-                className="p-4 sm:p-5 space-y-2.5 hover:bg-surface-container-low/40 transition-colors"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-sm text-on-surface">{app.company}</span>
-                      <span className="text-xs text-on-surface-variant font-medium">• {app.role}</span>
-                    </div>
-                    <p className="text-[11px] text-secondary mt-0.5">
-                      Applied on <span className="font-medium text-on-surface">{app.appliedDate}</span>
-                    </p>
-                  </div>
-                  <div className="shrink-0">
-                    <StatusBadge status={app.status} />
-                  </div>
-                </div>
-
-                <div className="pt-1">
-                  <ApplicationStageStepper status={app.status} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-    </div>
-  )
-}
-
-function MarketSkillAlignmentCard({ marketAlignment, hasResumes }) {
-  if (!hasResumes) {
-    return (
-      <Card className="p-5 space-y-4 border border-outline-variant/70 shadow-card">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-on-surface">Market Skill Fit</h2>
-            <p className="text-xs text-on-surface-variant font-medium">Open Jobs vs Your Profile</p>
-          </div>
-          <span className="inline-flex items-center text-[10px] font-bold text-secondary bg-surface-container px-2.5 py-0.5 rounded-full border border-outline-variant/60">
-            No Resume
-          </span>
-        </div>
-
-        <p className="text-xs text-secondary leading-relaxed">
-          Upload a resume in Resume Management to see how your skills match active job openings.
-        </p>
-
-        <Link
-          to="/resume"
-          className="w-full py-2.5 px-3 rounded-xl bg-primary text-on-primary text-xs font-semibold transition-opacity hover:opacity-90 flex items-center justify-center gap-1.5 shadow-xs"
-        >
-          <span className="material-symbols-outlined text-[15px]">upload_file</span>
-          <span>Upload Resume</span>
-        </Link>
-      </Card>
-    )
-  }
-
-  return (
-    <Card className="p-5 space-y-4 border border-outline-variant/70 shadow-card">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-bold text-on-surface">Market Skill Fit</h2>
-          <p className="text-xs text-on-surface-variant font-medium">Open Jobs vs Your Profile</p>
-        </div>
-        <span className="inline-flex items-center text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-          <span className="material-symbols-outlined text-[13px] mr-0.5">trending_up</span>
-          {marketAlignment.coveragePercent}% Alignment
-        </span>
-      </div>
-
-      {/* Coverage Progress Bar */}
-      <div>
-        <div className="flex justify-between items-center text-xs font-semibold mb-1.5">
-          <span className="text-secondary">Coverage Across Active Roles</span>
-          <span className="text-on-surface">{marketAlignment.coveragePercent}%</span>
-        </div>
-        <div className="w-full bg-surface-container rounded-full h-2">
-          <div
-            className="bg-primary h-2 rounded-full transition-all duration-700"
-            style={{ width: `${marketAlignment.coveragePercent}%` }}
-          />
-        </div>
-      </div>
-
-      {/* In-Demand Skills You Have */}
-      {marketAlignment.inDemandPossessed.length > 0 && (
-        <div className="space-y-1.5">
-          <span className="text-[11px] font-semibold text-secondary flex items-center gap-1">
-            <span className="material-symbols-outlined text-[13px] text-emerald-600">check_circle</span>
-            High-Demand Skills You Possess:
-          </span>
-          <div className="flex flex-wrap gap-1">
-            {marketAlignment.inDemandPossessed.map((skill) => (
-              <span
-                key={skill}
-                className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200/60"
-              >
-                {skill}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Recommended Skills to Unlock More Roles */}
-      {marketAlignment.inDemandMissing && marketAlignment.inDemandMissing.length > 0 && (
-        <div className="space-y-1.5 pt-2 border-t border-outline-variant/50">
-          <span className="text-[11px] font-semibold text-secondary flex items-center gap-1">
-            <span className="material-symbols-outlined text-[13px] text-primary">add_circle</span>
-            Recommended Skills to Add:
-          </span>
-          <div className="flex flex-wrap gap-1">
-            {marketAlignment.inDemandMissing.map((skill) => (
-              <span
-                key={skill}
-                className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-surface-container-low text-primary border border-outline-variant/60"
-              >
-                +{skill}
-              </span>
-            ))}
-          </div>
-          <p className="text-[11px] text-secondary leading-relaxed pt-0.5">
-            Open roles frequently ask for {marketAlignment.inDemandMissing.slice(0, 3).join(', ')}. Include any you use on your resume.
-          </p>
-        </div>
-      )}
-
-      <Link
-        to="/resume"
-        className="w-full py-2.5 px-3 rounded-xl bg-surface-container-high hover:bg-surface-container text-primary text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 border border-outline-variant/80"
-      >
-        <span>Resume Management</span>
-        <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-      </Link>
-    </Card>
-  )
-}
-
-// ─── Main Page ────────────────────────────────────────────────────
 
 export default function Dashboard() {
-  const { setPageTitle } = useUIStore()
   const { user } = useAuthStore()
-  const { activeJobs, applications, resumes, fetchData } = useJobSeekerStore()
+  const { setPageTitle } = useUIStore()
+  const apps = useApplicationsQuery(user.id, { pollingInterval: 60000 })
+  const files = useResumesQuery(user.id)
+  const saved = useSavedJobsQuery(user.id)
+  const activity = useApplicationActivityQuery(user.id, { pollingInterval: 60000 })
+  const now = new Date()
+  const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
+  const due = activity.currentData?.reminders.filter((reminder) => reminder.dueOn <= today)
+  const updates = activity.currentData?.updates
+  const [showMoreUpdates, setShowMoreUpdates] = useState(false)
+  const applications = apps.currentData
+  const resumes = files.currentData
+  const defaultResume = resumes?.find((resume) => resume.isPrimary)
+  const processing = applications?.some((application) => application.status === 'PROCESSING')
+  const { refetch } = apps
 
+  useEffect(() => { setPageTitle('Dashboard') }, [setPageTitle])
   useEffect(() => {
-    setPageTitle('Dashboard')
-    fetchData()
-  }, [setPageTitle, fetchData])
-
-  const hasProcessingItems =
-    applications.some((a) => (a.status || '').toUpperCase() === 'PROCESSING') ||
-    resumes.some((r) => (r.parseStatus || '').toUpperCase() === 'PROCESSING')
-
-  useEffect(() => {
-    if (!hasProcessingItems) return
-    const timer = setInterval(() => {
-      fetchData(true)
-    }, 4000)
+    if (!processing) return
+    const timer = setInterval(refetch, 4000)
     return () => clearInterval(timer)
-  }, [hasProcessingItems, fetchData])
+  }, [processing, refetch])
 
-  const primaryResume = useMemo(
-    () => resumes.find((r) => r.isPrimary) || null,
-    [resumes]
-  )
-
-  const hasPrimaryCompletedResume = useMemo(
-    () =>
-      Boolean(
-        primaryResume &&
-          String(primaryResume.parseStatus || '').toUpperCase() === 'COMPLETED' &&
-          primaryResume.parsedData
-      ),
-    [primaryResume]
-  )
-
-  const relevantActiveJobs = useMemo(
-    () =>
-      hasPrimaryCompletedResume
-        ? activeJobs.filter(
-            (j) =>
-              j.relevance?.tier === 'HIGHLY_RELEVANT' || j.relevance?.tier === 'RELEVANT'
-          )
-        : [],
-    [activeJobs, hasPrimaryCompletedResume]
-  )
-
-  const highlyRelevantCount = useMemo(
-    () =>
-      hasPrimaryCompletedResume
-        ? activeJobs.filter((j) => j.relevance?.tier === 'HIGHLY_RELEVANT').length
-        : 0,
-    [activeJobs, hasPrimaryCompletedResume]
-  )
-
-  const mappedJobs = useMemo(() => {
-    return relevantActiveJobs.slice(0, 5).map((j) => ({
-      id: j.id,
-      title: j.title,
-      company: j.company || 'HireLens Partner',
-      companyInitial: (j.company?.[0] || j.title?.[0] || 'J').toUpperCase(),
-      companyColor: 'bg-primary text-on-primary',
-      location: j.location || 'Remote',
-      workType: `${formatWorkMode(j.workMode)}${j.employmentType ? ` · ${formatEmploymentType(j.employmentType)}` : ''}`,
-      salary: formatSalaryRange(j.minSalary, j.maxSalary, 'Competitive'),
-      skills: Array.isArray(j.requiredSkills) ? j.requiredSkills : [],
-      relevance: j.relevance || null,
-      hasCompletedResume: hasPrimaryCompletedResume,
-    }))
-  }, [relevantActiveJobs, hasPrimaryCompletedResume])
-
-  const stats = useMemo(() => {
-    const activeApps = applications.filter(
-      (a) => a.status !== 'WITHDRAWN' && a.status !== 'REJECTED'
-    )
-    const inReview = applications.filter(
-      (a) => a.status === 'REVIEWING' || a.status === 'SHORTLISTED' || a.status === 'INTERVIEWING'
-    ).length
-
-    const relevantSubtext = !hasPrimaryCompletedResume
-      ? 'Upload & parse a primary resume'
-      : highlyRelevantCount > 0
-      ? `${highlyRelevantCount} highly relevant to primary`
-      : relevantActiveJobs.length > 0
-      ? `${relevantActiveJobs.length} relevant to primary`
-      : 'No relevant roles for primary resume'
-
-    return {
-      activeApplications: activeApps.length,
-      jobMatches: activeJobs.length,
-      inReviewCount: inReview,
-      relevantJobsCount: hasPrimaryCompletedResume ? relevantActiveJobs.length : '--',
-      relevantSubtext,
-    }
-  }, [
-    applications,
-    activeJobs.length,
-    hasPrimaryCompletedResume,
-    relevantActiveJobs.length,
-    highlyRelevantCount,
-  ])
-
-  const marketAlignment = useMemo(
-    () => calculateMarketSkillCoverage(activeJobs, hasPrimaryCompletedResume),
-    [activeJobs, hasPrimaryCompletedResume]
-  )
-
-  const mappedApplications = useMemo(
-    () =>
-      applications.map((app) => ({
-        id: app.id,
-        company: app.job?.company || 'HireLens Client',
-        role: app.job?.title || 'Applied Position',
-        appliedDate: app.createdAt
-          ? new Date(app.createdAt).toLocaleDateString('en-US', {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-            })
-          : 'Recent',
-        status: toUIStatus(app.status),
-      })),
-    [applications]
-  )
+  const firstVisit = applications?.length === 0
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto pb-24">
-      {/* 1. Header / Welcome Hero */}
-      <WelcomeHero user={user} activeAppCount={stats.activeApplications} />
+    <div className="mx-auto max-w-[1240px] space-y-5 p-4 pb-20 sm:p-7 xl:p-9">
+      {activity.isError && <div className="lg:col-span-2"><QueryNotice query={activity} label="application updates and reminders" /></div>}
+      {due?.length > 0 && (
+        <section aria-labelledby="follow-up-heading" className={"rounded-xl border border-[#e7cb9e] border-l-4 border-l-[#aa612a] bg-[#fff4de] px-5 py-4 sm:px-6"}>
+          <h2 id="follow-up-heading" className="flex items-center gap-2 font-semibold text-[#70431b]"><Icon name="calendar" size={20} />Follow-ups due</h2>
+          <ul className="mt-1 divide-y divide-[#e7cb9e]">
+            {due.map((reminder) => (
+              <li key={reminder.applicationId} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <Link to={`/applications#application-${reminder.applicationId}`} className={textLink}>{reminder.jobTitle}</Link>
+                <FollowUpReminder userId={user.id} applicationId={reminder.applicationId} jobTitle={reminder.jobTitle} dueOn={reminder.dueOn} overdue={reminder.dueOn < today} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className={`grid items-start gap-5 ${firstVisit ? '' : 'xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'}`}>
+        <section aria-labelledby="applications-heading" className="min-w-0 overflow-hidden rounded-2xl border border-outline-variant/70 bg-surface-container-lowest shadow-card">
+          <div className={`search-cover ${firstVisit ? 'search-cover-welcome' : ''}`}>
+            <div aria-hidden="true" className="search-lens" />
+            <div className="relative z-[1] max-w-[34rem]">
+              <time className="font-mono text-xs font-medium tracking-wide text-[#ceddf5]" dateTime={today}>
+                {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+              </time>
+              <h2 id="applications-heading" className="mt-3 font-editorial text-[clamp(2.3rem,5vw,4rem)] font-semibold leading-none tracking-tight">
+                {firstVisit ? 'Find your first role' : 'My applications'}
+              </h2>
+              {firstVisit && (
+                <p className="mt-4 max-w-sm text-sm leading-6 text-[#e2eaf5]">
+                  Browse openings and follow your applications here.
+                  {resumes?.length === 0 && ' Add a resume to see which requirements you meet.'}
+                </p>
+              )}
+              {applications && (
+                <Link to={firstVisit ? '/jobs' : '/applications'} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#fffaf0] px-4 py-2.5 text-sm font-bold text-[#173b63] hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
+                  {firstVisit ? 'Browse jobs' : 'View all applications'} <Icon name="arrow" size={16} />
+                </Link>
+              )}
+            </div>
+          </div>
+          {(!apps.currentData || apps.isError) && <div className="px-5"><QueryNotice query={apps} label="applications" /></div>}
+          {applications?.length > 0 && (
+            <ul className="divide-y divide-outline-variant/60 px-5 sm:px-7">
+              {applications.slice(0, 5).map((app) => (
+                <li key={app.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-5">
+                  <div className="min-w-0 flex-1 basis-44">
+                    <Link to={`/applications#application-${app.id}`} className="focus-ring break-words text-lg font-bold text-on-surface hover:text-primary hover:underline">{app.job?.title || 'View application'}</Link>
+                    <p className="mt-1 text-xs text-secondary">Applied <time dateTime={app.createdAt}>{dateFormat.format(new Date(app.createdAt))}</time></p>
+                    <p className="mt-2 flex items-center gap-1.5 break-all text-xs text-secondary"><Icon name="description" size={14} />{submittedResumeName(app, resumes)}</p>
+                    {activity.currentData && !due.some((r) => r.applicationId === app.id) && (
+                      <div className="mt-2">
+                        <FollowUpReminder userId={user.id} applicationId={app.id} jobTitle={app.job?.title}
+                          dueOn={activity.currentData.reminders.find((r) => r.applicationId === app.id)?.dueOn} />
+                      </div>
+                    )}
+                  </div>
+                  <StatusBadge status={toUIStatus(app.status)} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <div className={`grid min-w-0 gap-5 ${firstVisit ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-1'}`}>
+          {updates?.length > 0 && (
+            <section aria-labelledby="updates-heading" className={panel}>
+              <h2 id="updates-heading" className={heading}>Application updates</h2>
+              <ul className="activity-timeline mt-5">
+                {(showMoreUpdates ? updates : updates.slice(0, 3)).map((update) => (
+                  <li key={update.id} className="relative space-y-1 pb-4 pl-5 last:pb-0">
+                    <div className="min-w-0">
+                      <Link to={`/applications#application-${update.applicationId}`} className={textLink}>{update.jobTitle}</Link>
+                      <p className="mt-1 text-sm text-secondary">{toUIStatus(update.previousStage)} → <strong className="text-on-surface">{toUIStatus(update.newStage)}</strong></p>
+                    </div>
+                    <time dateTime={update.changedAt} className="block text-xs text-secondary">{new Date(update.changedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+                  </li>
+                ))}
+              </ul>
+              {updates.length > 3 && (
+                <button type="button" aria-expanded={showMoreUpdates} className={textLink} onClick={() => setShowMoreUpdates(!showMoreUpdates)}>
+                  {showMoreUpdates ? 'Show fewer updates' : `Show all ${updates.length} recent updates`}
+                </button>
+              )}
+            </section>
+          )}
+          <section aria-labelledby="resume-heading" className={`${panel} border-[#c4d8d2] bg-[#eaf3ed]`}>
+            <span className="mb-4 inline-flex rounded-lg bg-[#cfe4d7] p-2.5 text-[#275b4d]"><Icon name="description" /></span>
+            <h2 id="resume-heading" className={heading}>My default resume</h2>
+            <QueryNotice query={files} label="resumes" />
+            {defaultResume ? (
+              <div className="mt-4">
+                <p className="break-all text-sm font-bold text-on-surface">{defaultResume.fileName}</p>
+                <p className="mt-1 text-xs text-secondary">Uploaded <time dateTime={defaultResume.createdAt}>{dateFormat.format(new Date(defaultResume.createdAt))}</time></p>
+                <div className="mt-4 flex flex-wrap items-center gap-4">
+                  <ResumePdfButton resumeId={defaultResume.id} fileName={defaultResume.fileName} />
+                  <Link to="/resume" className={textLink}>Manage resumes</Link>
+                </div>
+              </div>
+            ) : resumes && (
+              <div className="mt-3 text-sm text-secondary">
+                <p>{resumes.length ? 'Choose a default from your uploaded resumes.' : 'You haven’t uploaded a resume yet.'}</p>
+                <Link to="/resume" className={`mt-3 inline-block ${textLink}`}>{resumes.length ? 'Manage resumes' : 'Upload a resume'}</Link>
+              </div>
+            )}
+          </section>
 
-      {/* 2. Full-width 4-KPI Metric Strip */}
-      <KpiStatsStrip stats={stats} />
-
-      {/* 3. 2-Column Responsive Layout (Left 8 cols ~68% / Right 4 cols ~32%) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column — Primary Job-Seeking Workspace (8 cols) */}
-        <div className="lg:col-span-8 space-y-6">
-          <MatchedRolesSection
-            jobs={mappedJobs}
-            totalMatches={activeJobs.length}
-            hasPrimaryCompletedResume={hasPrimaryCompletedResume}
-            primaryResumeTitle={primaryResume?.title}
-          />
-          <ApplicationPipelineSection applications={mappedApplications} />
-        </div>
-
-        {/* Right Column — Market Skill Fit (4 cols) */}
-        <div className="lg:col-span-4 space-y-6">
-          <MarketSkillAlignmentCard marketAlignment={marketAlignment} hasResumes={hasPrimaryCompletedResume} />
+          <section aria-labelledby="saved-heading" className={panel}>
+            <span className="mb-4 inline-flex rounded-lg bg-[#f5e5d3] p-2.5 text-[#8c4e28]"><Icon name="bookmark" /></span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="saved-heading" className={heading}>Saved jobs</h2>
+              {applications?.length > 0 && <Link to="/jobs" className={textLink}>Browse jobs</Link>}
+            </div>
+            <QueryNotice query={saved} label="saved jobs" />
+            {saved.currentData?.length === 0 && <p className="mt-3 text-sm text-secondary">Save a job while browsing to come back to it here.</p>}
+            {saved.currentData?.length > 0 && (
+              <ul className="mt-3 divide-y divide-outline-variant/60">
+                {saved.currentData.map((job) => (
+                  <li key={job.id} className="flex items-center justify-between gap-4 py-3 last:pb-0">
+                    <div className="min-w-0">
+                      <Link to={`/jobs/${job.id}`} className="focus-ring break-words font-bold text-on-surface hover:underline">{job.title}</Link>
+                      <p className="mt-1 text-xs text-secondary">{[job.location, formatWorkMode(job.workMode), job.status === 'PAUSED' && 'Applications paused', job.status === 'CLOSED' && 'Closed'].filter(Boolean).join(' · ')}</p>
+                    </div>
+                    <SaveJobButton job={job} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
       </div>
     </div>

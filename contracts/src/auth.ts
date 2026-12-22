@@ -34,6 +34,7 @@ export const authUserSchema = z.object({
   name: z.string(),
   email: z.string(),
   role: accountRoleSchema,
+  companyName: z.string().nullable().optional(),
   createdAt: isoDateTimeSchema.optional(),
   updatedAt: isoDateTimeSchema.optional(),
   githubProfile: z.unknown().nullish(),

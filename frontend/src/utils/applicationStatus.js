@@ -11,6 +11,11 @@ import {
 
 export const PIPELINE_STAGE_OPTIONS = RECRUITER_EDITABLE_STATUSES.map((status) => toUIStatus(status))
 
+export function submittedResumeName(application, resumes = []) {
+  const original = resumes.find((resume) => resume.id === application.resumeId)
+  return application.resumeFileName || original?.fileName || 'Resume unavailable'
+}
+
 /**
  * Maps a UI or mixed-case status label to the canonical ApplicationStatus enum value.
  */

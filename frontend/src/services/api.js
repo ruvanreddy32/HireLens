@@ -4,6 +4,10 @@ import {
   applicationNotesListResponseSchema,
   applicationStatusEnumSchema,
   applicationStatusSchema,
+  applicationActivitySchema,
+  applicationFollowUpSchema,
+  applicationPersonalNoteSchema,
+  applicationPersonalNoteResponseSchema,
   authResponseSchema,
   authUserSchema,
   createJob,
@@ -12,6 +16,9 @@ import {
   jobApplicationsListResponseSchema,
   jobResponseSchema,
   jobsListResponseSchema,
+  paginatedJobCandidatesResponseSchema,
+  paginatedJobsResponseSchema,
+  savedJobsListSchema,
   loginSchema,
   parseJobRanking,
   refreshTokenSchema,
@@ -288,6 +295,20 @@ export const api = {
 
   getJobRanking: async (jobId) => parseJobRanking(await request(`/jobs/${jobId}/ranking`, { method: 'GET' })),
 
+  getJobCandidates: async (jobId, params = {}) => {
+    const searchParams = new URLSearchParams()
+    if (params.page) searchParams.set('page', String(params.page))
+    if (params.limit) searchParams.set('limit', String(params.limit))
+    if (params.search && params.search.trim()) searchParams.set('search', params.search.trim())
+    if (params.status && params.status !== 'all') searchParams.set('status', params.status)
+    if (params.tier && params.tier !== 'all') searchParams.set('tier', params.tier)
+    const qs = searchParams.toString()
+    const data = await request(qs ? `/jobs/${jobId}/candidates?${qs}` : `/jobs/${jobId}/candidates`, {
+      method: 'GET',
+    })
+    return parseResponse(paginatedJobCandidatesResponseSchema, data, 'job candidates')
+  },
+
   getApplicationById: async (jobId, applicationId) => {
     const data = await request(`/jobs/${jobId}/applications/${applicationId}`, {
       method: 'GET',
@@ -308,11 +329,50 @@ export const api = {
   },
 
   // Job Seeker endpoints
-  getActiveJobs: async () => {
-    const data = await request('/jobs', {
+  getActiveJobs: async (params = {}) => {
+    const searchParams = new URLSearchParams()
+    if (params.page) searchParams.set('page', String(params.page))
+    if (params.limit) searchParams.set('limit', String(params.limit))
+    if (params.search && params.search.trim()) searchParams.set('search', params.search.trim())
+    if (params.workMode && params.workMode !== 'ALL') searchParams.set('workMode', params.workMode)
+    if (params.sortBy) searchParams.set('sortBy', params.sortBy)
+
+    const qs = searchParams.toString()
+    const data = await request(qs ? `/jobs?${qs}` : '/jobs', {
       method: 'GET',
     })
-    return parseResponse(jobsListResponseSchema, data, 'active jobs')
+    return parseResponse(paginatedJobsResponseSchema, data, 'active jobs')
+  },
+
+  getSavedJobs: async () => {
+    const data = await request('/jobs/saved', { method: 'GET' })
+    return parseResponse(savedJobsListSchema, data, 'saved jobs')
+  },
+
+  setJobSaved: ({ jobId, saved }) =>
+    request(`/jobs/${jobId}/saved`, { method: saved ? 'PUT' : 'DELETE' }),
+
+  getApplicationActivity: async () => {
+    const data = await request('/jobs/applications/activity')
+    return parseResponse(applicationActivitySchema, data, 'application activity')
+  },
+
+  setFollowUp: async ({ applicationId, dueOn }) => {
+    const body = validateRequest(applicationFollowUpSchema, { dueOn })
+    const data = await request(`/jobs/applications/${applicationId}/follow-up`, {
+      method: 'PUT', body: JSON.stringify(body),
+    })
+    return parseResponse(applicationFollowUpSchema, data, 'follow-up reminder')
+  },
+
+  setPersonalNote: async ({ applicationId, noteText }) => {
+    const body = validateRequest(applicationPersonalNoteSchema, { noteText })
+    const data = await request(`/jobs/applications/${applicationId}/personal-note`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    })
+    if (data === null) return null
+    return parseResponse(applicationPersonalNoteResponseSchema, data, 'personal note')
   },
 
   getMyApplications: async () => {
@@ -435,6 +495,13 @@ export const api = {
   getApplicationResumeFileBlob: (jobId, applicationId, signal) => {
     return fetchResumeBlob(
       `/jobs/${encodeURIComponent(jobId)}/applications/${encodeURIComponent(applicationId)}/resume`,
+      signal,
+    )
+  },
+
+  getMyApplicationResumeFileBlob: (applicationId, signal) => {
+    return fetchResumeBlob(
+      `/jobs/applications/${encodeURIComponent(applicationId)}/resume`,
       signal,
     )
   },

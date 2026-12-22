@@ -91,6 +91,14 @@ export const jobRelevanceSchema = z.object({
 });
 export type JobRelevance = z.infer<typeof jobRelevanceSchema>;
 
+export const savedJobsListSchema = z.array(z.object({
+  id: z.string(),
+  title: z.string(),
+  location: z.string().nullable(),
+  status: jobStatusSchema,
+  workMode: workModeSchema,
+}));
+
 export const jobResponseSchema = z.object({
   id: z.string(),
   recruiterId: z.string(),
@@ -119,4 +127,32 @@ export const jobResponseSchema = z.object({
     .optional(),
 });
 export type JobResponse = z.infer<typeof jobResponseSchema>;
+export const JOB_SORT_OPTIONS = ['NEWEST', 'SALARY'] as const;
+export const jobSortOptionSchema = z.enum(JOB_SORT_OPTIONS);
+export type JobSortOption = z.infer<typeof jobSortOptionSchema>;
+
+export const listJobsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(10),
+  search: z.string().trim().max(100).optional(),
+  workMode: workModeSchema.optional(),
+  sortBy: jobSortOptionSchema.default('NEWEST'),
+});
+export type ListJobsQueryInput = z.infer<typeof listJobsQuerySchema>;
+
+export const paginationMetaSchema = z.object({
+  page: z.number().int().min(1),
+  limit: z.number().int().min(1),
+  total: z.number().int().nonnegative(),
+  totalPages: z.number().int().nonnegative(),
+  hasNextPage: z.boolean(),
+  hasPrevPage: z.boolean(),
+});
+export type PaginationMeta = z.infer<typeof paginationMetaSchema>;
+
 export const jobsListResponseSchema = z.array(jobResponseSchema);
+export const paginatedJobsResponseSchema = z.object({
+  items: z.array(jobResponseSchema),
+  pagination: paginationMetaSchema,
+});
+export type PaginatedJobsResponse = z.infer<typeof paginatedJobsResponseSchema>;

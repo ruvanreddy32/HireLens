@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { api } from '../../services/api'
+import Icon from './Icon'
 
 function ResumePdfDialog({ resumeId, jobId, applicationId, fileName, onClose }) {
   const dialogRef = useRef(null)
@@ -20,7 +21,9 @@ function ResumePdfDialog({ resumeId, jobId, applicationId, fileName, onClose }) 
     async function loadPdf() {
       try {
         const file = applicationId
-          ? await api.getApplicationResumeFileBlob(jobId, applicationId, controller.signal)
+          ? jobId
+            ? await api.getApplicationResumeFileBlob(jobId, applicationId, controller.signal)
+            : await api.getMyApplicationResumeFileBlob(applicationId, controller.signal)
           : await api.getResumeFileBlob(resumeId, controller.signal)
         const header = await file.slice(0, 1024).text()
         if (!header.includes('%PDF-')) throw new Error('Invalid PDF response')
@@ -45,6 +48,10 @@ function ResumePdfDialog({ resumeId, jobId, applicationId, fileName, onClose }) 
     setAttempt((previous) => previous + 1)
   }
 
+  const downloadName = fileName && fileName.toLowerCase().endsWith('.pdf')
+    ? fileName
+    : `${fileName || 'resume'}.pdf`
+
   return (
     <dialog
       ref={dialogRef}
@@ -57,11 +64,23 @@ function ResumePdfDialog({ resumeId, jobId, applicationId, fileName, onClose }) 
           <h2 id={titleId} className="text-base font-bold">Resume PDF</h2>
           {fileName && <p className="truncate text-xs text-secondary">{fileName}</p>}
         </div>
-        <form method="dialog">
-          <button type="submit" className="rounded-lg border border-outline-variant px-3 py-1.5 text-sm font-semibold">
-            Close
-          </button>
-        </form>
+        <div className="flex items-center gap-2">
+          {previewUrl && (
+            <a
+              href={previewUrl}
+              download={downloadName}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-on-primary hover:opacity-90 transition-opacity"
+            >
+              <Icon name="download" size={16} />
+              Download
+            </a>
+          )}
+          <form method="dialog">
+            <button type="submit" className="rounded-lg border border-outline-variant px-3 py-1.5 text-sm font-semibold hover:bg-surface-container-low transition-colors">
+              Close
+            </button>
+          </form>
+        </div>
       </header>
 
       {previewUrl ? (
@@ -84,9 +103,16 @@ function ResumePdfDialog({ resumeId, jobId, applicationId, fileName, onClose }) 
   )
 }
 
-export default function ResumePdfButton({ resumeId, jobId, applicationId, fileName }) {
+export default function ResumePdfButton({
+  resumeId,
+  jobId,
+  applicationId,
+  fileName,
+  label = 'View resume PDF',
+  className = 'inline-flex items-center gap-1.5 rounded-lg border border-outline-variant px-3 py-1.5 text-xs font-semibold text-primary hover:bg-surface-container-low disabled:opacity-50',
+}) {
   const [open, setOpen] = useState(false)
-  const hasFile = Boolean(applicationId ? jobId : resumeId)
+  const hasFile = Boolean(applicationId || resumeId)
 
   return (
     <>
@@ -95,10 +121,10 @@ export default function ResumePdfButton({ resumeId, jobId, applicationId, fileNa
         disabled={!hasFile}
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
-        className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant px-3 py-1.5 text-xs font-semibold text-primary hover:bg-surface-container-low disabled:opacity-50"
+        className={className}
       >
-        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">picture_as_pdf</span>
-        View resume PDF
+        <Icon name="description" size={16} />
+        <span>{label}</span>
       </button>
       {open && (
         <ResumePdfDialog

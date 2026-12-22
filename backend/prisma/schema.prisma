@@ -30,6 +30,7 @@ model User {
   email        String            @unique
   password     String
   role         Role
+  companyName  String?
   refreshToken String?
   githubProfile Json?
   createdAt    DateTime          @default(now())
@@ -38,6 +39,7 @@ model User {
   jobs         Job[]
   resumes      Resume[]
   notesWritten ApplicationNote[]
+  savedJobs    SavedJob[]
 }
 
 enum JobStatus {
@@ -69,10 +71,22 @@ model Job {
   updatedAt       DateTime       @updatedAt
 
   applications JobApplication[]
+  savedBy      SavedJob[]
   recruiter    User             @relation(fields: [recruiterId], references: [id])
 
   @@index([recruiterId, status])
   @@index([status, isActive, createdAt])
+}
+
+model SavedJob {
+  userId    String
+  jobId     String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@id([userId, jobId])
+  @@index([jobId])
 }
 
 enum ApplicationStatus {
@@ -90,29 +104,59 @@ model JobApplication {
   jobId             String
   applicantId       String
   resumeId          String?
-  resumeUrl         String?
-  resumeFileName    String?
+  resumeUrl              String?
+  resumeFileName         String?
+  idempotencyKey         String?
+  idempotencyFingerprint String?
 
-  status            ApplicationStatus @default(APPLIED)
+  status                 ApplicationStatus @default(APPLIED)
 
-  skillsScore       Float             @default(0)
-  experienceScore   Float             @default(0)
-  projectScore      Float             @default(0)
-  proofOfWorkScore  Float             @default(0)
+  skillsScore            Float             @default(0)
+  experienceScore        Float             @default(0)
+  projectScore           Float             @default(0)
+  proofOfWorkScore       Float             @default(0)
 
-  parsedInfo        Json?
+  parsedInfo             Json?
 
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
 
-  job               Job               @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  applicant         User              @relation(fields: [applicantId], references: [id], onDelete: Cascade)
-  resume            Resume?           @relation(fields: [resumeId], references: [id], onDelete: SetNull)
-  notes             ApplicationNote[]
+  job                    Job               @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  applicant              User              @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  resume                 Resume?           @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  notes                  ApplicationNote[]
+  stageUpdates           ApplicationStageUpdate[]
+  followUp               ApplicationFollowUp?
+  personalNote           ApplicationPersonalNote?
 
   @@unique([jobId, applicantId])
+  @@unique([applicantId, idempotencyKey])
   @@index([applicantId])
   @@index([jobId, status])
+}
+
+model ApplicationStageUpdate {
+  id            Int               @id @default(autoincrement())
+  applicationId String
+  previousStage ApplicationStatus
+  newStage      ApplicationStatus
+  changedAt     DateTime          @default(now())
+  application   JobApplication    @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, changedAt])
+}
+
+model ApplicationFollowUp {
+  applicationId String         @id
+  dueOn         DateTime       @db.Date
+  application   JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+}
+
+model ApplicationPersonalNote {
+  applicationId String         @id
+  noteText      String         @db.Text
+  updatedAt     DateTime       @updatedAt
+  application   JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
 }
 
 model Resume {

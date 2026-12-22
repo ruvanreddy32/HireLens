@@ -1,6 +1,7 @@
 import { useUIStore } from '../../store/uiStore'
 import { useAuthStore } from '../../store/authStore'
 import { getInitials } from '../../utils/format'
+import Icon from '../ui/Icon'
 
 export default function Header() {
   const { pageTitle, toggleSidebar } = useUIStore()
@@ -17,7 +18,7 @@ export default function Header() {
           className="lg:hidden w-9 h-9 flex items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container-low transition-colors"
           aria-label="Open menu"
         >
-          <span className="material-symbols-outlined text-[22px]">menu</span>
+          <Icon name="menu" size={22} />
         </button>
 
         {/* Page title */}

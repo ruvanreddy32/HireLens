@@ -2,9 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useUIStore } from '../../store/uiStore'
 import { useRecruiterStore } from '../../store/recruiterStore'
-import Card from '../../components/ui/Card'
 import StatusBadge from '../../components/ui/StatusBadge'
-import RadialGauge from '../../components/ui/RadialGauge'
 import { evaluationLabel } from '../../utils/scoring'
 import ResumePdfButton from '../../components/ui/ResumePdfButton'
 import CandidateContactLinks from '../../components/recruiter/candidate-review/CandidateContactLinks'
@@ -48,13 +46,26 @@ export default function CandidateAnalysis() {
   }, [candidate?.name, setPageTitle])
 
   if (!candidate) {
-    if (loading) return <p className="p-8 text-center text-sm" role="status">Loading applicant…</p>
+    if (loading) {
+      return (
+        <div className="p-8 max-w-5xl mx-auto py-24 text-center space-y-2">
+          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-xs text-secondary" role="status">
+            Loading applicant…
+          </p>
+        </div>
+      )
+    }
 
     return (
-      <div className="p-8 text-center text-on-surface-variant">
-        <h2 className="text-lg font-bold">Candidate not found</h2>
-        <Link to="/recruiter/candidates" className="text-primary hover:underline mt-2 inline-block">
-          Return to Candidate Ranking
+      <div className="p-8 max-w-xl mx-auto my-12 text-center space-y-3 text-on-surface-variant">
+        <h2 className="text-lg font-bold text-on-surface">Candidate not found</h2>
+        <Link
+          to="/recruiter/jobs"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold hover:opacity-90"
+        >
+          <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+          Return to Job Postings
         </Link>
       </div>
     )
@@ -88,92 +99,155 @@ export default function CandidateAnalysis() {
     setNoteText('')
   }
 
+  const pillars = [
+    {
+      key: 'skills',
+      label: 'Skills',
+      score: candidate.pillarScores?.skills ?? 0,
+      weight: normWeights.skills,
+      barColor: 'bg-primary',
+      textColor: 'text-primary',
+    },
+    {
+      key: 'experience',
+      label: 'Experience',
+      score: candidate.pillarScores?.experience ?? 0,
+      weight: normWeights.experience,
+      barColor: 'bg-blue-600',
+      textColor: 'text-blue-700',
+    },
+    {
+      key: 'projects',
+      label: 'Projects',
+      score: candidate.pillarScores?.projects ?? 0,
+      weight: normWeights.projects,
+      barColor: 'bg-purple-600',
+      textColor: 'text-purple-700',
+    },
+    {
+      key: 'proof_of_work',
+      label: 'Code & Projects',
+      score: candidate.pillarScores?.proof_of_work ?? 0,
+      weight: normWeights.proof_of_work,
+      barColor: 'bg-emerald-600',
+      textColor: 'text-emerald-700',
+    },
+  ]
+
+  const summaryParts = [
+    candidate.aiSummary?.whatHappened,
+    candidate.aiSummary?.why,
+    candidate.aiSummary?.whatItMeans,
+  ].filter(Boolean)
+
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto pb-24">
-      {/* Top Navigation & Breadcrumbs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-2 text-xs text-on-surface-variant">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto pb-24 space-y-5">
+      {/* Top Breadcrumb & Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs text-secondary flex-wrap">
           <Link
-            to={job ? `/recruiter/jobs/${job.id}/candidates` : '/recruiter/candidates'}
-            className="hover:text-primary flex items-center gap-1 font-medium transition-colors"
+            to={job ? `/recruiter/jobs/${job.id}/candidates` : '/recruiter/jobs'}
+            className="hover:text-primary inline-flex items-center gap-1 font-semibold transition-colors"
           >
             <span className="material-symbols-outlined text-[16px]">arrow_back</span>
             Back to Candidates
           </Link>
-          <span>/</span>
-          <span className="text-on-surface font-semibold truncate max-w-[200px]">{candidate.name}</span>
-          <span>/</span>
-          <span className="bg-surface-container px-2 py-0.5 rounded text-[11px] font-semibold text-secondary">
-            {job?.title}
-          </span>
+          {job?.title && (
+            <>
+              <span className="text-outline">·</span>
+              <span className="text-on-surface-variant font-medium">{job.title}</span>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
-          <ResumePdfButton key={candidate.id} jobId={candidate.jobId} applicationId={candidate.id} />
+          <ResumePdfButton
+            key={candidate.id}
+            jobId={candidate.jobId}
+            applicationId={candidate.id}
+            fileName={candidate.resumeFileName || `${candidate.name}-resume.pdf`}
+          />
           <button
+            type="button"
             onClick={() => window.print()}
-            className="px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs font-semibold text-secondary hover:bg-surface-container-low transition-colors flex items-center gap-1.5"
+            title="Print Summary"
+            aria-label="Print summary"
+            className="p-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-secondary hover:bg-surface-container-low transition-colors inline-flex items-center justify-center"
           >
             <span className="material-symbols-outlined text-[16px]">print</span>
-            Print Summary
           </button>
         </div>
       </div>
 
-      {/* Hero Profile Banner */}
-      <Card className="border border-outline-variant/70 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div
-              className={`w-16 h-16 rounded-2xl flex items-center justify-center font-bold text-xl shadow-md shrink-0 ${candidate.avatarColor}`}
-            >
-              {candidate.initials}
-            </div>
+      {/* Unified Candidate Analysis Sheet */}
+      <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/80 shadow-card overflow-hidden">
+        {/* Header Band */}
+        <header className="p-6 sm:p-8 border-b border-outline-variant/60 bg-gradient-to-r from-surface-container-lowest via-surface-container-lowest to-surface-container-low/60 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-start justify-between gap-5">
+            <div className="flex items-start gap-4 min-w-0">
+              <div
+                className={`w-14 h-14 rounded-2xl flex items-center justify-center font-bold text-lg shadow-subtle shrink-0 ${candidate.avatarColor}`}
+              >
+                {candidate.initials}
+              </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl font-bold text-on-surface">{candidate.name}</h1>
-                <StatusBadge status={candidate.status} />
-                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold border ${tierInfo.bgColor} ${tierInfo.color}`}>
-                  {tierInfo.tier}
-                </span>
-                {isGhVerified && (
-                  <a
-                    href={ghTelemetry.profile_url || `https://github.com/${ghTelemetry.github_username}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors"
-                    title="Verified via GitHub"
-                  >
-                    <span className="material-symbols-outlined text-[13px]" style={{ fontVariationSettings: "'FILL' 1" }}>
-                      verified
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-2xl font-bold text-on-surface tracking-tight">
+                    {candidate.name}
+                  </h1>
+                  <StatusBadge status={candidate.status} />
+                  {tierInfo?.tier && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${tierInfo.bgColor} ${tierInfo.color}`}
+                    >
+                      {tierInfo.tier}
                     </span>
-                    <span>Verified GitHub (@{ghTelemetry.github_username})</span>
-                    <span className="material-symbols-outlined text-[12px] text-emerald-600">open_in_new</span>
-                  </a>
-                )}
-              </div>
-              <p className="text-xs text-secondary font-medium">
-                {candidate.role} • {candidate.company}
-              </p>
-              <div className="flex items-center gap-3 text-xs text-on-surface-variant flex-wrap pt-0.5">
-                <span className="flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[15px]">work_history</span>
-                  {candidate.yearsExp} yrs total exp
-                </span>
-                <span>•</span>
-                <span className="flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[15px]">location_on</span>
-                  {candidate.location}
-                </span>
+                  )}
+                  {isGhVerified && (
+                    <a
+                      href={
+                        ghTelemetry.profile_url ||
+                        `https://github.com/${ghTelemetry.github_username}`
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                    >
+                      <span
+                        className="material-symbols-outlined text-[13px]"
+                        style={{ fontVariationSettings: "'FILL' 1" }}
+                      >
+                        verified
+                      </span>
+                      <span>@{ghTelemetry.github_username}</span>
+                    </a>
+                  )}
+                </div>
+
+                <p className="text-xs text-secondary flex items-center gap-x-2 gap-y-0.5 flex-wrap">
+                  <span className="font-medium text-on-surface-variant">
+                    {[candidate.role, candidate.company].filter(Boolean).join(' · ')}
+                  </span>
+                  {candidate.yearsExp ? (
+                    <>
+                      <span className="text-outline">·</span>
+                      <span>{candidate.yearsExp} yrs exp</span>
+                    </>
+                  ) : null}
+                  {candidate.location && (
+                    <>
+                      <span className="text-outline">·</span>
+                      <span>{candidate.location}</span>
+                    </>
+                  )}
+                </p>
               </div>
             </div>
-          </div>
 
-          {/* Action and Status Changer */}
-          <div className="flex items-center gap-2 self-start md:self-center">
-            <div className="flex items-center gap-2 bg-surface-container-low px-3 py-1.5 rounded-lg border border-outline-variant">
-              <span className="text-xs font-semibold text-secondary">Status:</span>
+            {/* Stage Selector */}
+            <div className="shrink-0 flex items-center gap-2 bg-surface-container-low px-3 py-1.5 rounded-xl border border-outline-variant/80 self-start">
+              <span className="text-xs font-semibold text-secondary">Stage:</span>
               <select
                 value={candidate.status}
                 disabled={isTerminalOrLockedStatus(candidate.status)}
@@ -200,267 +274,183 @@ export default function CandidateAnalysis() {
               </select>
             </div>
           </div>
-        </div>
 
-        {/* Contact & Links bar */}
-        <div className="pt-3 border-t border-outline-variant/50">
-          <CandidateContactLinks candidate={candidate} />
-        </div>
-      </Card>
+          {/* Contact Links */}
+          <div className="pt-3 border-t border-outline-variant/50">
+            <CandidateContactLinks candidate={candidate} />
+          </div>
+        </header>
 
-      {/* 4-Pillar Score Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* Overall Composite Score */}
-        <Card className="flex flex-col items-center justify-center text-center p-4 border-2 border-primary/20 bg-surface-container-lowest">
-          {overallScore === null ? <span>{evaluationLabel(candidate.evaluationStatus)}</span> :
-            <RadialGauge score={overallScore} size="lg" color="text-primary" />}
-          {candidate.failedSections.length > 0 && <span className="text-xs">Incomplete: {candidate.failedSections.join(', ')}</span>}
-          <span className="text-xs font-bold text-on-surface mt-2">Overall Match Score</span>
-          <span className={`text-[11px] font-semibold mt-0.5 ${tierInfo.color}`}>
-            {tierInfo.tier}
-          </span>
-          <span className="text-[10px] text-on-surface-variant mt-1 max-w-[160px]">
-            {tierInfo.action}
-          </span>
-        </Card>
-
-        {/* Pillar 1: Skills */}
-        <Card className="flex flex-col justify-between p-4 border border-outline-variant/60">
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-secondary uppercase">1. Skills Alignment</span>
-              <span className="material-symbols-outlined text-primary text-[18px]">psychology</span>
-            </div>
-            <div className="text-2xl font-bold text-on-surface mt-2">
-              {candidate.pillarScores?.skills ?? 0}%
-            </div>
-            <div className="w-full bg-surface-container rounded-full h-1.5 mt-2 overflow-hidden">
-              <div
-                className="bg-primary h-full rounded-full"
-                style={{ width: `${candidate.pillarScores?.skills ?? 0}%` }}
-              />
-            </div>
-          </div>
-          <div className="text-[10px] text-on-surface-variant pt-3 border-t border-outline-variant/40 mt-3">
-            Weight: {normWeights.skills}% • Skill overlap & related competencies
-          </div>
-        </Card>
-
-        {/* Pillar 2: Experience Depth */}
-        <Card className="flex flex-col justify-between p-4 border border-outline-variant/60">
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-secondary uppercase">2. Experience Depth</span>
-              <span className="material-symbols-outlined text-blue-600 text-[18px]">work_history</span>
-            </div>
-            <div className="text-2xl font-bold text-blue-700 mt-2">
-              {candidate.pillarScores?.experience ?? 0}%
-            </div>
-            <div className="w-full bg-surface-container rounded-full h-1.5 mt-2 overflow-hidden">
-              <div
-                className="bg-blue-600 h-full rounded-full"
-                style={{ width: `${candidate.pillarScores?.experience ?? 0}%` }}
-              />
-            </div>
-          </div>
-          <div className="text-[10px] text-on-surface-variant pt-3 border-t border-outline-variant/40 mt-3">
-            Weight: {normWeights.experience}% • Tenure fit, seniority level & company stability
-          </div>
-        </Card>
-
-        {/* Pillar 3: Projects Rigor */}
-        <Card className="flex flex-col justify-between p-4 border border-outline-variant/60">
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-secondary uppercase">3. Projects</span>
-              <span className="material-symbols-outlined text-purple-600 text-[18px]">rocket_launch</span>
-            </div>
-            <div className="text-2xl font-bold text-purple-700 mt-2">
-              {candidate.pillarScores?.projects ?? 0}%
-            </div>
-            <div className="w-full bg-surface-container rounded-full h-1.5 mt-2 overflow-hidden">
-              <div
-                className="bg-purple-600 h-full rounded-full"
-                style={{ width: `${candidate.pillarScores?.projects ?? 0}%` }}
-              />
-            </div>
-          </div>
-          <div className="text-[10px] text-on-surface-variant pt-3 border-t border-outline-variant/40 mt-3">
-            Weight: {normWeights.projects}% • Architectural complexity & production impact
-          </div>
-        </Card>
-
-        {/* Pillar 4: Proof of Work */}
-        <Card className="flex flex-col justify-between p-4 border border-outline-variant/60">
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-secondary uppercase">4. Code & Projects</span>
-              <span className="material-symbols-outlined text-emerald-600 text-[18px]">verified</span>
-            </div>
-            <div className="text-2xl font-bold text-emerald-700 mt-2">
-              {candidate.pillarScores?.proof_of_work ?? 0}%
-            </div>
-            <div className="w-full bg-surface-container rounded-full h-1.5 mt-2 overflow-hidden">
-              <div
-                className="bg-emerald-600 h-full rounded-full"
-                style={{ width: `${candidate.pillarScores?.proof_of_work ?? 0}%` }}
-              />
-            </div>
-          </div>
-          <div className="text-[10px] text-on-surface-variant pt-3 border-t border-outline-variant/40 mt-3 flex items-center justify-between">
-            <span>Weight: {normWeights.proof_of_work}% • Repos, deployed apps &amp; coding profiles</span>
-            {isGhVerified && (
-              <span className="text-emerald-700 font-bold flex items-center gap-0.5">
-                <span className="material-symbols-outlined text-[13px]" style={{ fontVariationSettings: "'FILL' 1" }}>verified</span>
-                GitHub Verified
+        {/* Unified Horizontal Scores Strip */}
+        <section
+          aria-label="Evaluation scores"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 border-b border-outline-variant/60 bg-surface-container-low/40"
+        >
+          {/* Overall */}
+          <div className="min-w-0 px-5 py-4 border-b sm:border-r lg:border-b-0 border-outline-variant/60 flex flex-col justify-center">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-secondary">
+              Overall Match
+            </span>
+            {overallScore === null ? (
+              <span className="text-sm font-bold text-on-surface mt-1">
+                {evaluationLabel(candidate.evaluationStatus)}
+              </span>
+            ) : (
+              <span className="text-2xl font-bold text-primary leading-tight mt-0.5">
+                {Math.round(overallScore)}%
+              </span>
+            )}
+            {candidate.failedSections?.length > 0 && (
+              <span className="text-[10px] text-amber-700 mt-0.5">
+                Incomplete: {candidate.failedSections.join(', ')}
               </span>
             )}
           </div>
-        </Card>
-      </div>
 
-      {/* AI Explanation & Decision Engine */}
-      <Card className="space-y-4 border border-outline-variant/70">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-primary text-[22px]">psychology</span>
-            <h2 className="text-base font-bold text-on-surface">
-              Match Summary & Rationale
-            </h2>
-          </div>
-          <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${tierInfo?.bgColor || 'bg-primary-fixed border-primary/20'} ${tierInfo?.color || 'text-primary'}`}>
-            {tierInfo?.tier || 'Evaluated'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
-          {/* What happened? */}
-          <div className="bg-surface-container-low p-3.5 rounded-xl space-y-1.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-primary">
-              <span className="material-symbols-outlined text-[16px]">info</span>
-              What Happened?
-            </div>
-            <p className="text-xs text-on-surface-variant leading-relaxed">
-              {candidate.aiSummary?.whatHappened}
-            </p>
-          </div>
-
-          {/* Why? */}
-          <div className="bg-surface-container-low p-3.5 rounded-xl space-y-1.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-primary">
-              <span className="material-symbols-outlined text-[16px]">fact_check</span>
-              Why? (Facts & Evidence)
-            </div>
-            <p className="text-xs text-on-surface-variant leading-relaxed">
-              {candidate.aiSummary?.why}
-            </p>
-          </div>
-
-          {/* What does it mean? */}
-          <div className="bg-surface-container-low p-3.5 rounded-xl space-y-1.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-primary">
-              <span className="material-symbols-outlined text-[16px]">lightbulb</span>
-              What Does It Mean?
-            </div>
-            <p className="text-xs text-on-surface-variant leading-relaxed">
-              {candidate.aiSummary?.whatItMeans}
-            </p>
-          </div>
-        </div>
-      </Card>
-
-      {/* Two Column Layout: Skills & Proof of Work vs Experience & Notes */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left Column: Skills & Unified GitHub Verification */}
-        <div className="space-y-6">
-          <CandidateSkillsAlignmentCard
-            candidate={candidate}
-            requiredTotal={job?.requiredSkills?.length}
-          />
-          <CandidateVerificationCard candidate={candidate} />
-        </div>
-
-        {/* Right Column: Experience History & Recruiter Notes */}
-        <div className="space-y-6">
-          {/* Experience History */}
-          <Card className="space-y-4 border border-outline-variant/60">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-on-surface flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-primary text-[18px]">history_edu</span>
-                Career Progression & Tenure Fit
-              </h2>
-              <span className="text-xs text-on-surface-variant font-medium">
-                {candidate.education}
+          {pillars.map((pillar, idx) => (
+            <div
+              key={pillar.key}
+              className={`min-w-0 px-5 py-4 flex flex-col justify-center ${
+                idx < pillars.length - 1
+                  ? 'border-b lg:border-b-0 lg:border-r border-outline-variant/60'
+                  : ''
+              } ${idx % 2 === 1 ? 'sm:border-r lg:border-r' : ''}`}
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-secondary truncate">
+                  {pillar.label}
+                </span>
+                <span className="text-[10px] text-outline shrink-0">{pillar.weight}%</span>
+              </div>
+              <span className={`text-xl font-bold leading-tight mt-0.5 ${pillar.textColor}`}>
+                {Math.round(pillar.score)}%
               </span>
-            </div>
-
-            <div className="space-y-3">
-              {candidate.experienceHistory?.map((exp, idx) => (
+              <div className="w-full bg-outline-variant/40 rounded-full h-1 mt-2 overflow-hidden">
                 <div
-                  key={idx}
-                  className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/50 space-y-1 text-xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-bold text-on-surface">{exp.role}</span>
-                    <span className="text-[11px] text-secondary font-medium shrink-0">{exp.period}</span>
-                  </div>
-                  <div className="text-primary font-semibold text-[11px]">{exp.company}</div>
-                  <p className="text-on-surface-variant text-[11px] leading-relaxed pt-1">
-                    {exp.highlights}
-                  </p>
-                </div>
+                  className={`${pillar.barColor} h-full rounded-full`}
+                  style={{ width: `${pillar.score}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </section>
+
+        {/* Match Summary Band */}
+        {summaryParts.length > 0 && (
+          <section className="p-6 sm:p-8 border-b border-outline-variant/60 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8">
+            <div className="md:col-span-3">
+              <h2 className="text-sm font-bold text-on-surface">Match Summary</h2>
+            </div>
+            <div className="md:col-span-9 space-y-2 text-sm leading-relaxed text-on-surface-variant max-w-prose">
+              {summaryParts.map((text, idx) => (
+                <p key={idx}>{text}</p>
               ))}
             </div>
-          </Card>
+          </section>
+        )}
 
-          {/* Recruiter Private Notes */}
-          <Card className="space-y-4 border border-outline-variant/60">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-on-surface flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-primary text-[18px]">notes</span>
-                Evaluation Notes & Activity
-              </h2>
-              <span className="text-xs text-on-surface-variant font-semibold">
-                {candidate.notes?.length || 0} Notes
-              </span>
-            </div>
+        {/* Skills Alignment Band */}
+        <section className="p-6 sm:p-8 border-b border-outline-variant/60 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8">
+          <div className="md:col-span-3">
+            <h2 className="text-sm font-bold text-on-surface">Skills Alignment</h2>
+          </div>
+          <div className="md:col-span-9">
+            <CandidateSkillsAlignmentCard
+              candidate={candidate}
+              requiredTotal={job?.requiredSkills?.length}
+            />
+          </div>
+        </section>
 
-            {/* Note Input */}
+        {/* Experience Band */}
+        <section className="p-6 sm:p-8 border-b border-outline-variant/60 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8">
+          <div className="md:col-span-3 space-y-1">
+            <h2 className="text-sm font-bold text-on-surface">Experience</h2>
+            {candidate.education && (
+              <p className="text-[11px] text-secondary leading-snug">{candidate.education}</p>
+            )}
+          </div>
+          <div className="md:col-span-9">
+            {candidate.experienceHistory?.length > 0 ? (
+              <div className="divide-y divide-outline-variant/50">
+                {candidate.experienceHistory.map((exp, idx) => (
+                  <div key={idx} className={idx === 0 ? 'pb-4 space-y-1' : 'py-4 space-y-1'}>
+                    <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                      <span className="text-sm font-bold text-on-surface">
+                        {exp.role}
+                        {exp.company && (
+                          <span className="font-medium text-primary"> · {exp.company}</span>
+                        )}
+                      </span>
+                      <span className="text-xs text-secondary shrink-0">{exp.period}</span>
+                    </div>
+                    {exp.highlights && (
+                      <p className="text-xs text-on-surface-variant leading-relaxed">
+                        {exp.highlights}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-secondary italic">No experience entries extracted.</p>
+            )}
+          </div>
+        </section>
+
+        {/* Verification & Proof of Work Band */}
+        <section className="p-6 sm:p-8 border-b border-outline-variant/60 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8">
+          <div className="md:col-span-3">
+            <h2 className="text-sm font-bold text-on-surface">Verification</h2>
+          </div>
+          <div className="md:col-span-9">
+            <CandidateVerificationCard candidate={candidate} />
+          </div>
+        </section>
+
+        {/* Internal Recruiter Notes Band */}
+        <section className="p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8">
+          <div className="md:col-span-3 space-y-1">
+            <h2 className="text-sm font-bold text-on-surface">Internal Notes</h2>
+            <p className="text-[11px] text-secondary">
+              {candidate.notes?.length || 0} note{candidate.notes?.length === 1 ? '' : 's'} · Team only
+            </p>
+          </div>
+          <div className="md:col-span-9 space-y-4">
             <form onSubmit={handleAddNote} className="space-y-2">
               <textarea
-                rows="2"
+                rows={2}
                 value={noteText}
                 onChange={(e) => setNoteText(e.target.value)}
                 placeholder="Log internal feedback, interview debriefs, or compensation notes..."
-                className="w-full bg-surface-container-low border border-outline-variant rounded-lg p-2.5 text-xs text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/30"
+                className="w-full bg-surface-container-low border border-outline-variant/80 rounded-xl px-3 py-2.5 text-xs text-on-surface focus:bg-surface-container-lowest focus:border-primary outline-hidden transition-colors"
               />
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="px-3.5 py-1.5 bg-primary text-on-primary text-xs font-semibold rounded-lg hover:opacity-95 shadow-sm"
+                  disabled={!noteText.trim()}
+                  className="px-4 py-1.5 bg-primary text-on-primary text-xs font-semibold rounded-lg hover:opacity-90 disabled:opacity-50 transition-opacity"
                 >
                   Post Note
                 </button>
               </div>
             </form>
 
-            {/* Notes List */}
-            <div className="space-y-2 pt-1">
-              {candidate.notes?.map((n) => (
-                <div
-                  key={n.id}
-                  className="p-2.5 rounded-lg bg-surface-container-low border border-outline-variant/40 space-y-1 text-xs"
-                >
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-on-surface">{n.author}</span>
-                    <span className="text-on-surface-variant">{n.date}</span>
+            {candidate.notes?.length > 0 && (
+              <div className="divide-y divide-outline-variant/50 border-t border-outline-variant/50">
+                {candidate.notes.map((n) => (
+                  <div key={n.id} className="py-3 space-y-1 text-xs">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-on-surface">{n.author}</span>
+                      <span className="text-secondary">{n.date}</span>
+                    </div>
+                    <p className="text-on-surface-variant leading-relaxed">{n.text}</p>
                   </div>
-                  <p className="text-secondary text-xs">{n.text}</p>
-                </div>
-              ))}
-            </div>
-          </Card>
-        </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   )

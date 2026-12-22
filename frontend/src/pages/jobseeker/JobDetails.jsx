@@ -7,9 +7,9 @@ import { api } from '../../services/api'
 import { toUIStatus } from '../../utils/applicationStatus'
 import { formatSalaryRange, formatWorkMode, formatEmploymentType } from '../../utils/format'
 
-import Card from '../../components/ui/Card'
 import RelevanceBadge from '../../components/ui/RelevanceBadge'
 import ApplyJobModal from '../../components/jobseeker/ApplyJobModal'
+import SaveJobButton from '../../components/jobseeker/SaveJobButton'
 
 export default function JobDetails() {
   const { id } = useParams()
@@ -159,17 +159,18 @@ export default function JobDetails() {
   const companyName = job.company || 'HireLens Partner'
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto pb-24">
-      {/* Top Breadcrumb & Share Navigation */}
-      <div className="flex items-center justify-between">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-5 max-w-5xl mx-auto pb-24">
+      {/* Top Breadcrumb & Action Navigation */}
+      <div className="flex items-center justify-between gap-4">
         <Link
           to="/jobs"
-          className="inline-flex items-center gap-1 text-xs font-semibold text-secondary hover:text-primary transition-colors"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-secondary hover:text-primary transition-colors"
         >
           <span className="material-symbols-outlined text-[16px]">arrow_back</span>
           <span>Back to Opportunities</span>
         </Link>
 
+        {role === 'job_seeker' && <SaveJobButton job={job} />}
         {role === 'recruiter' && (
           <Link
             to={`/recruiter/jobs/${job.id}/candidates`}
@@ -181,294 +182,317 @@ export default function JobDetails() {
         )}
       </div>
 
-      {/* Hero Header Card */}
-      <Card className="border border-outline-variant/80 shadow-card bg-gradient-to-r from-surface-container-lowest via-surface-container-lowest to-surface-container-low p-6">
-        <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
-          <div className="flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary to-blue-600 text-on-primary font-bold text-xl flex items-center justify-center shadow-subtle shrink-0">
-              {companyInitial}
-            </div>
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h1 className="text-2xl font-bold text-on-surface tracking-tight">{job.title}</h1>
-                <span className="px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-surface-container text-secondary">
-                  {formatWorkMode(job.workMode)}
-                </span>
-                <span className="px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-surface-container text-secondary">
-                  {formatEmploymentType(job.employmentType)}
-                </span>
-                <RelevanceBadge relevance={job.relevance} />
+      {/* Unified Job Details Sheet */}
+      <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/80 shadow-card overflow-hidden">
+        {/* Header Band */}
+        <header className="p-6 sm:p-8 border-b border-outline-variant/60 bg-gradient-to-r from-surface-container-lowest via-surface-container-lowest to-surface-container-low/60">
+          <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
+            <div className="flex items-start gap-4">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary to-blue-600 text-on-primary font-bold text-xl flex items-center justify-center shadow-subtle shrink-0">
+                {companyInitial}
               </div>
-
-              <p className="text-xs text-on-surface-variant font-medium flex items-center gap-2 flex-wrap">
-                <span className="font-semibold text-on-surface">{companyName}</span>
-                <span>•</span>
-                <span className="flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px] text-outline">location_on</span>
-                  {job.location || 'Remote'}
-                </span>
-                <span>•</span>
-                <span className="text-secondary">
-                  {jobStatus === 'ACTIVE' ? 'Open for Applications' : jobStatus === 'PAUSED' ? 'Applications Paused' : 'Closed'}
-                </span>
-              </p>
-            </div>
-          </div>
-
-          {/* Primary Action Button */}
-          <div className="shrink-0 flex items-center gap-3">
-            {hasApplied ? (
-              <div className="flex items-center gap-2.5 bg-surface-container-low border border-outline-variant rounded-xl px-4 py-2.5 shadow-subtle">
-                <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">check_circle</span>
+              <div className="space-y-2 min-w-0">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h1 className="text-2xl sm:text-[26px] font-bold text-on-surface tracking-tight leading-tight">
+                    {job.title}
+                  </h1>
+                  <RelevanceBadge relevance={job.relevance} />
                 </div>
-                <div>
-                  <span className="text-xs font-bold text-on-surface block">
-                    {application?.status ? toUIStatus(application.status) : 'Application Submitted'}
+
+                <div className="text-xs text-on-surface-variant font-medium flex items-center gap-x-2 gap-y-1 flex-wrap">
+                  <span className="font-semibold text-on-surface">{companyName}</span>
+                  <span className="text-outline">•</span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[14px] text-outline">location_on</span>
+                    {job.location || 'Remote'}
                   </span>
-                  <p className="text-[11px] text-secondary font-medium">
-                    One application allowed per role
-                  </p>
+                  <span className="text-outline">•</span>
+                  <span className="text-secondary">{formatEmploymentType(job.employmentType)}</span>
+                  <span className="text-outline">•</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 font-semibold ${
+                      jobStatus === 'ACTIVE'
+                        ? 'text-emerald-700'
+                        : jobStatus === 'PAUSED'
+                        ? 'text-amber-700'
+                        : 'text-secondary'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        jobStatus === 'ACTIVE'
+                          ? 'bg-emerald-500'
+                          : jobStatus === 'PAUSED'
+                          ? 'bg-amber-500'
+                          : 'bg-outline'
+                      }`}
+                    />
+                    {jobStatus === 'ACTIVE'
+                      ? 'Open for Applications'
+                      : jobStatus === 'PAUSED'
+                      ? 'Applications Paused'
+                      : 'Closed'}
+                  </span>
                 </div>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => handleOpenApplyModal(false)}
-                disabled={jobStatus !== 'ACTIVE'}
-                className={`px-6 py-3 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
-                  jobStatus !== 'ACTIVE'
-                    ? 'bg-surface-container text-outline cursor-not-allowed'
-                    : 'bg-primary hover:opacity-90 text-on-primary shadow-card hover:shadow-card-hover active:scale-[0.98]'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[18px]">
-                  {jobStatus === 'ACTIVE' ? 'send' : 'pause_circle'}
-                </span>
-                <span>
-                  {jobStatus === 'ACTIVE'
-                    ? 'Apply for Job'
-                    : jobStatus === 'PAUSED'
-                    ? 'Applications Paused'
-                    : 'Position Closed'}
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
-      </Card>
-
-      {/* Requisition Key Specifications Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card className="p-4 border border-outline-variant/70 shadow-subtle flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[20px]">payments</span>
-          </div>
-          <div>
-            <span className="text-[11px] font-medium text-secondary block">Compensation</span>
-            <span className="text-xs font-bold text-on-surface">{salaryString}</span>
-          </div>
-        </Card>
-
-        <Card className="p-4 border border-outline-variant/70 shadow-subtle flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[20px]">work_history</span>
-          </div>
-          <div>
-            <span className="text-[11px] font-medium text-secondary block">Experience Required</span>
-            <span className="text-xs font-bold text-on-surface">
-              {job.maxExperience
-                ? `${job.minExperience || 0}–${job.maxExperience} Years`
-                : `${job.minExperience || 0}+ Years`}
-            </span>
-          </div>
-        </Card>
-
-        <Card className="p-4 border border-outline-variant/70 shadow-subtle flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[20px]">apartment</span>
-          </div>
-          <div>
-            <span className="text-[11px] font-medium text-secondary block">Work Arrangement</span>
-            <span className="text-xs font-bold text-on-surface">{formatWorkMode(job.workMode)}</span>
-          </div>
-        </Card>
-
-        <Card className="p-4 border border-outline-variant/70 shadow-subtle flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[20px]">school</span>
-          </div>
-          <div>
-            <span className="text-[11px] font-medium text-secondary block">Education</span>
-            <span className="text-xs font-bold text-on-surface truncate">
-              {job.education || 'Not specified'}
-            </span>
-          </div>
-        </Card>
-      </div>
-
-      {/* Main 2-Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column (8 cols): Job Description & Skills */}
-        <div className="lg:col-span-8 space-y-6">
-          {/* Detailed Job Description */}
-          <Card className="p-6 space-y-4 border border-outline-variant/70 shadow-card">
-            <div className="flex items-center gap-2 pb-3 border-b border-outline-variant/60">
-              <span className="material-symbols-outlined text-primary text-[20px]">description</span>
-              <h2 className="text-base font-bold text-on-surface">Role Overview &amp; Responsibilities</h2>
             </div>
 
-            <div className="text-xs leading-relaxed text-on-surface-variant space-y-3.5 whitespace-pre-line font-normal">
+            {/* Primary Action Button */}
+            <div className="shrink-0 flex items-center gap-3">
+              {hasApplied ? (
+                <div className="flex items-center gap-2.5 bg-surface-container-low border border-outline-variant/80 rounded-xl px-4 py-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-[18px]">check_circle</span>
+                  </div>
+                  <div>
+                    <span className="text-xs font-bold text-on-surface block">
+                      {application?.status ? toUIStatus(application.status) : 'Application Submitted'}
+                    </span>
+                    <p className="text-[11px] text-secondary font-medium">
+                      One application allowed per role
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleOpenApplyModal(false)}
+                  disabled={jobStatus !== 'ACTIVE'}
+                  className={`px-6 py-3 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
+                    jobStatus !== 'ACTIVE'
+                      ? 'bg-surface-container text-outline cursor-not-allowed'
+                      : 'bg-primary hover:opacity-90 text-on-primary shadow-subtle hover:shadow-card active:scale-[0.98]'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[18px]">
+                    {jobStatus === 'ACTIVE' ? 'send' : 'pause_circle'}
+                  </span>
+                  <span>
+                    {jobStatus === 'ACTIVE'
+                      ? 'Apply for Job'
+                      : jobStatus === 'PAUSED'
+                      ? 'Applications Paused'
+                      : 'Position Closed'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Unified Horizontal Specifications Bar */}
+        <section
+          aria-label="Job specifications"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-b border-outline-variant/60 bg-surface-container-low/40"
+        >
+          <div className="min-w-0 px-6 py-4 flex items-start gap-3 border-b sm:border-r lg:border-b-0 border-outline-variant/60">
+            <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[19px]">payments</span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-secondary block">
+                Compensation
+              </span>
+              <span className="text-sm font-bold text-on-surface block leading-snug break-words">
+                {salaryString}
+              </span>
+            </div>
+          </div>
+
+          <div className="min-w-0 px-6 py-4 flex items-start gap-3 border-b lg:border-b-0 lg:border-r border-outline-variant/60">
+            <div className="w-9 h-9 rounded-lg bg-blue-50 text-primary flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[19px]">work_history</span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-secondary block">
+                Experience
+              </span>
+              <span className="text-sm font-bold text-on-surface block leading-snug break-words">
+                {job.maxExperience
+                  ? `${job.minExperience || 0}–${job.maxExperience} Years`
+                  : `${job.minExperience || 0}+ Years`}
+              </span>
+            </div>
+          </div>
+
+          <div className="min-w-0 px-6 py-4 flex items-start gap-3 border-b sm:border-b-0 sm:border-r border-outline-variant/60">
+            <div className="w-9 h-9 rounded-lg bg-purple-50 text-purple-700 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[19px]">apartment</span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-secondary block">
+                Work Mode
+              </span>
+              <span className="text-sm font-bold text-on-surface block leading-snug break-words">
+                {formatWorkMode(job.workMode)}
+              </span>
+            </div>
+          </div>
+
+          <div className="min-w-0 px-6 py-4 flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[19px]">school</span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-secondary block">
+                Education
+              </span>
+              <span className="text-sm font-bold text-on-surface block leading-snug break-words">
+                {job.education || 'Not specified'}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Role Overview & Responsibilities */}
+        <section className="p-6 sm:p-8 border-b border-outline-variant/60 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8">
+          <div className="md:col-span-3">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[19px]">description</span>
+              <h2 className="text-sm font-bold text-on-surface">Role Overview</h2>
+            </div>
+          </div>
+
+          <div className="md:col-span-9">
+            <div className="text-sm leading-7 text-on-surface-variant whitespace-pre-line font-normal max-w-prose">
               {job.description ? (
                 job.description
               ) : (
                 <p className="text-secondary italic">No detailed description provided for this role.</p>
               )}
             </div>
-          </Card>
+          </div>
+        </section>
 
-          {/* Technical Requirements & Skill Compatibility */}
-          <Card className="p-6 space-y-5 border border-outline-variant/70 shadow-card">
-            <div className="flex items-center justify-between pb-3 border-b border-outline-variant/60">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-[20px]">code</span>
-                <h2 className="text-base font-bold text-on-surface">Skills</h2>
-              </div>
-              <span className="text-[11px] font-semibold text-secondary">
-                Matched against your uploaded resumes
-              </span>
+        {/* Skills */}
+        <section className="p-6 sm:p-8 border-b border-outline-variant/60 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8">
+          <div className="md:col-span-3">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[19px]">code</span>
+              <h2 className="text-sm font-bold text-on-surface">Skills</h2>
             </div>
+          </div>
 
-            {/* Mandatory Required Skills */}
+          <div className="md:col-span-9 space-y-5">
+            {/* Required Core Skills */}
             <div className="space-y-2">
-              <span className="text-xs font-bold text-on-surface uppercase tracking-wider block">
+              <span className="text-[11px] font-bold text-on-surface uppercase tracking-wider block">
                 Required Core Skills
               </span>
-              <div className="flex flex-wrap gap-2">
-                {requiredSkills.map((skill) => {
-                  const isPossessed = matchedRequiredSkillSet.has(String(skill).toLowerCase().trim())
+              {requiredSkills.length > 0 ? (
+                <ul className="flex flex-wrap gap-x-5 gap-y-2">
+                  {requiredSkills.map((skill) => {
+                    const isPossessed = matchedRequiredSkillSet.has(String(skill).toLowerCase().trim())
 
-                  return (
-                    <div
-                      key={skill}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all ${
-                        isPossessed
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200/90 shadow-2xs'
-                          : 'bg-surface-container-low text-secondary border-outline-variant/70'
-                      }`}
-                    >
-                      <span className="material-symbols-outlined text-[14px]">
-                        {isPossessed ? 'check_circle' : 'radio_button_unchecked'}
-                      </span>
-                      <span>{skill}</span>
-                      {isPossessed && (
-                        <span className="text-[9px] uppercase font-bold text-emerald-700 bg-emerald-100/70 px-1 py-0.2 rounded">
-                          Matched
+                    return (
+                      <li
+                        key={skill}
+                        className={`inline-flex items-center gap-1.5 text-sm ${
+                          isPossessed
+                            ? 'font-medium text-on-surface'
+                            : 'font-normal text-secondary'
+                        }`}
+                      >
+                        <span
+                          className={`material-symbols-outlined text-[15px] ${
+                            isPossessed ? 'text-emerald-600' : 'text-outline'
+                          }`}
+                        >
+                          {isPossessed ? 'check_circle' : 'radio_button_unchecked'}
                         </span>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
+                        <span>{skill}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <p className="text-sm text-secondary italic">No required skills listed.</p>
+              )}
             </div>
 
             {/* Preferred / Bonus Skills */}
-            <div className="space-y-2 pt-2 border-t border-outline-variant/50">
-              <span className="text-xs font-bold text-on-surface uppercase tracking-wider block">
-                Preferred Qualifications &amp; Nice-to-Haves
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {preferredSkills.map((skill) => (
-                  <span
-                    key={skill}
-                    className="px-2.5 py-1 rounded-lg text-xs font-medium bg-surface-container text-secondary border border-outline-variant/60"
-                  >
-                    +{skill}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </Card>
-
-          {/* Immutable Application Policy Callout */}
-          <div className="bg-gradient-to-r from-blue-50/80 via-surface-container-lowest to-indigo-50/60 border border-blue-200/80 rounded-2xl p-4 shadow-subtle flex items-start gap-3.5">
-            <div className="w-8 h-8 rounded-xl bg-blue-100 text-primary flex items-center justify-center shrink-0 mt-0.5">
-              <span className="material-symbols-outlined text-[18px]">gavel</span>
-            </div>
-            <div className="space-y-1 text-xs">
-              <div className="font-bold text-on-surface flex items-center gap-2">
-                <span>Application Submission Policy</span>
-                <span className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-blue-100 text-primary">
-                  One-time submission
+            {preferredSkills.length > 0 && (
+              <div className="space-y-2 pt-4 border-t border-outline-variant/50">
+                <span className="text-[11px] font-bold text-on-surface uppercase tracking-wider block">
+                  Preferred Qualifications &amp; Nice-to-Haves
                 </span>
+                <p className="text-sm text-secondary leading-relaxed">
+                  {preferredSkills.join(' · ')}
+                </p>
               </div>
-              <p className="text-secondary leading-relaxed">
-                To ensure a consistent and fair review process, you can submit one tailored resume per job opening. Make sure your chosen resume accurately reflects your relevant experience.
-              </p>
-            </div>
+            )}
           </div>
-        </div>
+        </section>
 
-        {/* Right Column (4 cols): Smart Resume Fit & Telemetry */}
-        <div className="lg:col-span-4 space-y-6">
-          {/* Smart Variant Fit Card */}
-          <Card className="p-5 space-y-4 border border-outline-variant/70 shadow-card">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-outline-variant/60">
-              <div>
-                <h2 className="text-sm font-bold text-on-surface">Your Resume Compatibility</h2>
-                <p className="text-[11px] text-secondary font-medium">How your resumes align with this role</p>
-              </div>
+        {/* Your Resume Compatibility */}
+        <section className="p-6 sm:p-8 border-b border-outline-variant/60 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8">
+          <div className="md:col-span-3 space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[19px]">assignment_ind</span>
+              <h2 className="text-sm font-bold text-on-surface">Resume Fit</h2>
+            </div>
+            <div>
               <RelevanceBadge relevance={job.relevance} />
             </div>
+          </div>
 
+          <div className="md:col-span-9 space-y-4">
             {resumes.length === 0 ? (
-              <div className="text-center py-4 space-y-2">
-                <p className="text-xs text-secondary">No resumes found in your profile.</p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4 px-5 rounded-xl border border-dashed border-outline-variant bg-surface-container-low/40">
+                <p className="text-xs text-secondary">No resumes found in your profile yet.</p>
                 <Link
                   to="/resume"
-                  className="inline-block px-3 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-semibold"
+                  className="inline-flex items-center justify-center px-3.5 py-2 rounded-lg bg-primary text-on-primary text-xs font-semibold hover:opacity-90 transition-opacity shrink-0"
                 >
                   Upload a Resume
                 </Link>
               </div>
             ) : (
-              <div className="space-y-3">
-                {resumeCompatibilityList.map((variant) => {
-                  const parseStatus = String(variant.parseStatus || '').toUpperCase()
-                  const isReady = parseStatus === 'COMPLETED'
+              <>
+                <div className="divide-y divide-outline-variant/60 border border-outline-variant/70 rounded-xl overflow-hidden">
+                  {resumeCompatibilityList.map((variant) => {
+                    const parseStatus = String(variant.parseStatus || '').toUpperCase()
+                    const isReady = parseStatus === 'COMPLETED'
 
-                  return (
-                    <div
-                      key={variant.id}
-                      className={`p-3 rounded-xl border transition-all ${
-                        variant.isBestFit
-                          ? 'border-emerald-300 bg-emerald-50/40 shadow-xs'
-                          : 'border-outline-variant/70 bg-surface-container-lowest'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                    return (
+                      <div
+                        key={variant.id}
+                        className={`px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                          variant.isBestFit
+                            ? 'bg-emerald-50/45'
+                            : 'bg-surface-container-lowest hover:bg-surface-container-low/40'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-xs font-bold text-on-surface truncate">
                               {variant.title}
                             </span>
                             {variant.isBestFit && isReady && (
-                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-0.5">
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 inline-flex items-center gap-0.5">
                                 <span className="material-symbols-outlined text-[11px]">auto_awesome</span>
                                 Best Fit
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] text-secondary truncate mt-0.5">
+                          <p className="text-[11px] text-secondary">
                             {isReady ? (
                               <>
                                 Matches {variant.matchedCount} of {variant.totalRequired} required skills
                                 {job.minExperience > 0 && (
-                                  <> • {variant.meetsExperience ? `Meets ${job.minExperience}+ yrs` : `Requires ${job.minExperience}+ yrs`}</>
+                                  <>
+                                    {' '}
+                                    •{' '}
+                                    {variant.meetsExperience
+                                      ? `Meets ${job.minExperience}+ yrs`
+                                      : `Requires ${job.minExperience}+ yrs`}
+                                  </>
                                 )}
                               </>
+                            ) : parseStatus === 'PROCESSING' ? (
+                              'Parsing resume...'
                             ) : (
-                              parseStatus === 'PROCESSING' ? 'Parsing resume...' : 'Parsing unavailable'
+                              'Parsing unavailable'
                             )}
                           </p>
                         </div>
@@ -477,77 +501,44 @@ export default function JobDetails() {
                           <RelevanceBadge relevance={variant} />
                         </div>
                       </div>
-                    </div>
-                  )
-                })}
+                    )
+                  })}
+                </div>
 
                 {!hasApplied && jobStatus === 'ACTIVE' && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenApplyModal(true)}
-                    className="w-full mt-2 py-2.5 px-4 rounded-xl bg-primary hover:opacity-90 text-on-primary text-xs font-bold shadow-xs transition-opacity flex items-center justify-center gap-1.5"
-                  >
-                    <span>Apply with {bestVariant?.title ? 'Recommended' : 'Resume'}</span>
-                    <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
-                  </button>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenApplyModal(true)}
+                      className="py-2.5 px-5 rounded-xl bg-primary hover:opacity-90 text-on-primary text-xs font-bold shadow-subtle transition-opacity inline-flex items-center gap-1.5"
+                    >
+                      <span>Apply with {bestVariant?.title ? 'Recommended' : 'Resume'}</span>
+                      <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+                    </button>
+                  </div>
                 )}
-              </div>
+              </>
             )}
-          </Card>
+          </div>
+        </section>
 
-          {/* Hiring Process & Role Status */}
-          <Card className="p-5 space-y-3.5 border border-outline-variant/70 shadow-card">
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/50">
-              <h2 className="text-sm font-bold text-on-surface">What Happens Next</h2>
-              <span
-                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                  jobStatus === 'ACTIVE'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200'
-                }`}
-              >
-                {jobStatus === 'ACTIVE' ? 'Accepting Applications' : jobStatus === 'PAUSED' ? 'Paused' : 'Closed'}
+        {/* Application Submission Policy Footer Band */}
+        <footer className="px-6 sm:px-8 py-5 bg-surface-container-low/50 flex items-start sm:items-center gap-3.5">
+          <div className="w-8 h-8 rounded-lg bg-blue-50 text-primary flex items-center justify-center shrink-0">
+            <span className="material-symbols-outlined text-[18px]">gavel</span>
+          </div>
+          <div className="space-y-0.5 text-xs">
+            <div className="font-bold text-on-surface flex items-center gap-2 flex-wrap">
+              <span>Application Submission Policy</span>
+              <span className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-blue-100/80 text-primary">
+                One-time submission
               </span>
             </div>
-            <div className="space-y-3 text-xs">
-              <div className="flex items-start gap-3">
-                <div className="w-6 h-6 rounded-full bg-blue-50 text-primary font-bold text-[11px] flex items-center justify-center shrink-0">
-                  1
-                </div>
-                <div>
-                  <span className="font-bold text-on-surface block">Instant Fit Analysis</span>
-                  <span className="text-secondary text-[11px]">
-                    Your profile is matched against required skills and experience upon submission.
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-3">
-                <div className="w-6 h-6 rounded-full bg-blue-50 text-primary font-bold text-[11px] flex items-center justify-center shrink-0">
-                  2
-                </div>
-                <div>
-                  <span className="font-bold text-on-surface block">Recruiter Review</span>
-                  <span className="text-secondary text-[11px]">
-                    The hiring team reviews your projects, work experience, and profile.
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-3">
-                <div className="w-6 h-6 rounded-full bg-blue-50 text-primary font-bold text-[11px] flex items-center justify-center shrink-0">
-                  3
-                </div>
-                <div>
-                  <span className="font-bold text-on-surface block">Shortlist &amp; Interviews</span>
-                  <span className="text-secondary text-[11px]">
-                    Shortlisted candidates move forward to technical interviews with the hiring team.
-                  </span>
-                </div>
-              </div>
-            </div>
-          </Card>
-        </div>
+            <p className="text-secondary leading-relaxed">
+              To ensure a consistent and fair review process, you can submit one tailored resume per job opening. Make sure your chosen resume accurately reflects your relevant experience.
+            </p>
+          </div>
+        </footer>
       </div>
 
       {/* Shared Apply Modal */}

@@ -376,3 +376,19 @@ Retry recoverable errors automatically and record terminal failures for admin re
 PostgreSQL and Redis are updated separately. Replay uses a deterministic queue job ID and checks for that job before attempting to roll back a state change after an enqueue error.
 
 See the [replay sequence](architecture-diagrams.md#retries-and-dead-letter-replay).
+
+## DD09. Use explicit submit (Enter or Search button) for server-side job search
+
+The job board search uses a form submit (pressing **Enter** or clicking the **Search** button, plus a clear button) instead of debounced auto-search on typing.
+
+`GET /jobs` runs a case-insensitive SQL search across `title`, `location`, and `requiredSkills` followed by ML relevance scoring for each job on the returned page. With explicit submission, each search sends exactly one backend request regardless of typing speed, avoiding unnecessary database and ML service load while keeping the interaction predictable.
+
+See [JobBoard.jsx](../frontend/src/pages/jobseeker/JobBoard.jsx) and [jobs.service.ts](../backend/src/jobs/jobs.service.ts).
+
+## DD10. Use client-side filtering for My Applications
+
+The Application Pipeline page (`GET /jobs/applications/me`) fetches all of a job seeker's applications once and filters by stage tab and search text (title, company, location, personal note) on the client.
+
+Unlike the public job board (`GET /jobs`), which spans all active openings and runs ML relevance scoring per page, a single user's application history is small and read-cheap (no ML scoring on read). Client-side filtering keeps tab switching, counts, and note search instant with zero extra backend requests. Revisit and move filtering/pagination server-side only if individual users are expected to accumulate hundreds or thousands of applications.
+
+See [ApplicationsPage.jsx](../frontend/src/pages/jobseeker/ApplicationsPage.jsx) and [jobs.service.ts](../backend/src/jobs/jobs.service.ts).

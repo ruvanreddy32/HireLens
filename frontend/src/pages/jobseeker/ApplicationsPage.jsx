@@ -1,109 +1,13 @@
-import { useState, useEffect, useMemo } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useState, useEffect, useMemo } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { useUIStore } from '../../store/uiStore'
 import { useJobSeekerStore } from '../../store/jobSeekerStore'
-import Card from '../../components/ui/Card'
 import StatusBadge from '../../components/ui/StatusBadge'
-import { toBackendStatus, toUIStatus } from '../../utils/applicationStatus'
+import ResumePdfButton from '../../components/ui/ResumePdfButton'
+import ApplicationPersonalNote from '../../components/jobseeker/ApplicationPersonalNote'
+import { submittedResumeName, toBackendStatus, toUIStatus } from '../../utils/applicationStatus'
 
 // ─── Sub-Components ──────────────────────────────────────────────────────────
-
-function ApplicationProgressStepper({ status, appliedDate }) {
-  const uiStatus = toUIStatus(toBackendStatus(status))
-  const isRejected = uiStatus === 'Rejected'
-  const isWithdrawn = uiStatus === 'Withdrawn'
-  const isEvaluating = uiStatus === 'Evaluating'
-  const isInterviewing = uiStatus === 'Interviewing'
-  const isShortlisted = uiStatus === 'Shortlisted' || isInterviewing
-  const isReviewing = uiStatus === 'Under Review' || isShortlisted
-
-  if (isWithdrawn) {
-    return (
-      <div className="bg-surface-container-low border border-outline-variant/70 rounded-xl p-3 flex items-center justify-between text-xs gap-3">
-        <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-outline text-[18px]">unpublished</span>
-          <div>
-            <span className="font-bold text-on-surface">Application Withdrawn</span>
-            <p className="text-[11px] text-secondary">
-              This application has been withdrawn from consideration.
-            </p>
-          </div>
-        </div>
-        <span className="px-2.5 py-1 rounded-lg bg-surface-container text-secondary text-[11px] font-semibold shrink-0">
-          Withdrawn
-        </span>
-      </div>
-    )
-  }
-
-  if (isRejected) {
-    return (
-      <div className="bg-red-50/70 border border-red-200/80 rounded-xl p-3 flex items-center justify-between text-xs gap-3">
-        <div className="flex items-center gap-2 text-red-900">
-          <span className="material-symbols-outlined text-red-600 text-[18px]">cancel</span>
-          <div>
-            <span className="font-bold">Application Status: Not Selected</span>
-            <p className="text-[11px] text-red-700">
-              The hiring team has moved forward with other candidates for this role. Thank you for your interest.
-            </p>
-          </div>
-        </div>
-        <span className="px-2.5 py-1 rounded-lg bg-red-100 text-red-800 text-[11px] font-semibold shrink-0">
-          Closed
-        </span>
-      </div>
-    )
-  }
-
-  const steps = [
-    { label: 'Submitted', done: !isEvaluating, subtext: appliedDate },
-    { label: 'Under Review', done: isReviewing, current: uiStatus === 'Under Review' },
-    { label: 'Shortlisted', done: isShortlisted, current: uiStatus === 'Shortlisted' },
-    { label: 'Interviewing', done: isInterviewing, current: isInterviewing },
-  ]
-
-  const stageSummary = isEvaluating
-    ? 'Evaluating match...'
-    : isInterviewing
-    ? 'Stage 4 of 4: Interviewing'
-    : uiStatus === 'Shortlisted'
-    ? 'Stage 3 of 4: Shortlisted'
-    : uiStatus === 'Under Review'
-    ? 'Stage 2 of 4: Under Review'
-    : 'Stage 1 of 4: Application Submitted'
-
-  return (
-    <div className="bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-3.5 space-y-2">
-      <div className="flex items-center justify-between text-[11px] font-semibold text-secondary">
-        <span>Application Progress</span>
-        <span className="text-primary font-bold">{stageSummary}</span>
-      </div>
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {steps.map((step) => (
-          <div
-            key={step.label}
-            className={`p-2 rounded-lg border text-xs flex flex-col justify-between transition-all ${
-              step.done
-                ? 'bg-blue-50/70 border-blue-200 text-primary'
-                : 'bg-surface-container-low/50 border-outline-variant/50 text-outline'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 font-bold">
-              <span className="material-symbols-outlined text-[15px]">
-                {step.done ? 'check_circle' : 'radio_button_unchecked'}
-              </span>
-              <span className="truncate">{step.label}</span>
-            </div>
-            {step.subtext && (
-              <span className="text-[10px] text-secondary mt-1 block">{step.subtext}</span>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
 
 function PillarScoreBar({ label, value, color = 'bg-primary' }) {
   const rounded = Math.round(value || 0)
@@ -114,7 +18,10 @@ function PillarScoreBar({ label, value, color = 'bg-primary' }) {
         <span className="font-bold text-on-surface">{rounded}%</span>
       </div>
       <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-        <div className={`${color} h-full rounded-full transition-all duration-500`} style={{ width: `${rounded}%` }} />
+        <div
+          className={`${color} h-full rounded-full transition-all duration-500`}
+          style={{ width: `${rounded}%` }}
+        />
       </div>
     </div>
   )
@@ -123,6 +30,7 @@ function PillarScoreBar({ label, value, color = 'bg-primary' }) {
 // ─── Main Applications Page ──────────────────────────────────────────────────
 
 export default function ApplicationsPage() {
+  const { hash } = useLocation()
   const { setPageTitle } = useUIStore()
   const {
     applications,
@@ -134,13 +42,35 @@ export default function ApplicationsPage() {
     clearSuccess,
     fetchData,
     withdrawApplication,
+    savePersonalNote,
   } = useJobSeekerStore()
 
   const [searchQuery, setSearchQuery] = useState('')
   const [activeTab, setActiveTab] = useState('ALL')
+  const [expandedIds, setExpandedIds] = useState(() => new Set())
   const [withdrawingApp, setWithdrawingApp] = useState(null)
   const [withdrawalReason, setWithdrawalReason] = useState('')
   const [isSubmittingWithdrawal, setIsSubmittingWithdrawal] = useState(false)
+
+  const focusApplication = useCallback((el) => {
+    if (el) {
+      el.focus({ preventScroll: true })
+      el.scrollIntoView({ block: 'start' })
+    }
+  }, [])
+
+  // Auto-expand when navigating via hash (#application-<id>)
+  useEffect(() => {
+    if (!hash.startsWith('#application-')) return
+    const targetId = hash.slice('#application-'.length)
+    if (!targetId) return
+    setExpandedIds((prev) => {
+      if (prev.has(targetId)) return prev
+      const next = new Set(prev)
+      next.add(targetId)
+      return next
+    })
+  }, [hash])
 
   useEffect(() => {
     setPageTitle('Application Pipeline')
@@ -212,8 +142,10 @@ export default function ApplicationsPage() {
       const jobTitle = (app.job?.title || 'Engineering Role').toLowerCase()
       const company = (app.job?.company || 'HireLens').toLowerCase()
       const location = (app.job?.location || 'Remote').toLowerCase()
+      const noteText = (app.personalNote?.noteText || '').toLowerCase()
 
-      const matchesSearch = !q || jobTitle.includes(q) || company.includes(q) || location.includes(q)
+      const matchesSearch =
+        !q || jobTitle.includes(q) || company.includes(q) || location.includes(q) || noteText.includes(q)
       if (!matchesSearch) return false
 
       const ui = toUIStatus(toBackendStatus(app.status))
@@ -226,15 +158,24 @@ export default function ApplicationsPage() {
       if (activeTab === 'INTERVIEWING') {
         return ui === 'Interviewing'
       }
-      if (activeTab === 'WITHDRAWN') {
-        return ui === 'Withdrawn'
-      }
       if (activeTab === 'CLOSED') {
-        return ui === 'Rejected'
+        return ui === 'Rejected' || ui === 'Withdrawn'
       }
       return true
     })
   }, [applications, searchQuery, activeTab])
+
+  const toggleExpand = (appId) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(appId)) {
+        next.delete(appId)
+      } else {
+        next.add(appId)
+      }
+      return next
+    })
+  }
 
   // Handle Withdrawal Submission
   const handleConfirmWithdrawal = async () => {
@@ -245,16 +186,27 @@ export default function ApplicationsPage() {
     try {
       await withdrawApplication({
         applicationId: withdrawingApp.id,
-        reason: withdrawalReason || undefined,
+        reason: withdrawalReason || 'Withdrawn by applicant',
       })
+      setWithdrawingApp(null)
+      setWithdrawalReason('')
+    } catch {
+      // Error surfaced via toast
     } finally {
       setIsSubmittingWithdrawal(false)
-      setWithdrawingApp(null)
     }
   }
 
+  const tabs = [
+    { id: 'ALL', label: 'All', count: totalCount },
+    { id: 'ACTIVE', label: 'Active', count: inReviewCount + shortlistedCount + interviewingCount },
+    { id: 'SHORTLISTED', label: 'Shortlisted', count: shortlistedCount },
+    { id: 'INTERVIEWING', label: 'Interviewing', count: interviewingCount },
+    { id: 'CLOSED', label: 'Closed', count: withdrawnCount + rejectedCount },
+  ]
+
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto pb-24">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-6xl mx-auto pb-24">
       {/* Notifications */}
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-3.5 rounded-xl flex items-center justify-between shadow-xs">
@@ -281,133 +233,79 @@ export default function ApplicationsPage() {
       )}
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-on-surface tracking-tight">Application Pipeline</h1>
           <p className="text-xs text-on-surface-variant mt-1">
-            Track your submitted applications and interview stages in real time.
+            Track submitted applications, review your resumes, and keep private notes.
           </p>
         </div>
 
         <Link
           to="/jobs"
-          className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold hover:opacity-90 transition-opacity flex items-center gap-1.5 self-start shadow-xs"
+          className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 self-start shadow-xs"
         >
           <span className="material-symbols-outlined text-[16px]">search</span>
           Browse More Roles
         </Link>
       </div>
 
-      {/* 4-Card Analytics Overview Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-4 border border-outline-variant/70 shadow-card flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[20px]">send</span>
-          </div>
-          <div>
-            <span className="text-[11px] font-medium text-secondary block">Total Submitted</span>
-            <span className="text-xl font-bold text-on-surface">{totalCount}</span>
-          </div>
-        </Card>
-
-        <Card className="p-4 border border-outline-variant/70 shadow-card flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[20px]">hourglass_top</span>
-          </div>
-          <div>
-            <span className="text-[11px] font-medium text-secondary block">Active in Review</span>
-            <span className="text-xl font-bold text-on-surface">{inReviewCount}</span>
-          </div>
-        </Card>
-
-        <Card className="p-4 border border-outline-variant/70 shadow-card flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[20px]">verified</span>
-          </div>
-          <div>
-            <span className="text-[11px] font-medium text-secondary block">Shortlisted & Interview</span>
-            <span className="text-xl font-bold text-on-surface">{shortlistedCount + interviewingCount}</span>
-          </div>
-        </Card>
-
-        <Card className="p-4 border border-outline-variant/70 shadow-card flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-surface-container text-secondary flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[20px]">archive</span>
-          </div>
-          <div>
-            <span className="text-[11px] font-medium text-secondary block">Withdrawn / Closed</span>
-            <span className="text-xl font-bold text-on-surface">{withdrawnCount + rejectedCount}</span>
-          </div>
-        </Card>
-      </div>
-
-      {/* Filter Tabs & Search Toolbar */}
-      <div className="bg-surface-container-lowest border border-outline-variant/70 rounded-2xl p-3 shadow-subtle flex flex-col sm:flex-row gap-3 items-center justify-between">
-        {/* Stage Filter Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto no-scrollbar py-1">
-          {[
-            { id: 'ALL', label: 'All', count: totalCount },
-            { id: 'ACTIVE', label: 'Active Pipeline', count: inReviewCount + shortlistedCount + interviewingCount },
-            { id: 'SHORTLISTED', label: 'Shortlisted', count: shortlistedCount },
-            { id: 'INTERVIEWING', label: 'Interviewing', count: interviewingCount },
-            { id: 'WITHDRAWN', label: 'Withdrawn', count: withdrawnCount },
-            { id: 'CLOSED', label: 'Closed', count: rejectedCount },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 ${
-                activeTab === tab.id
-                  ? 'bg-primary text-on-primary shadow-xs'
-                  : 'text-secondary hover:text-on-surface hover:bg-surface-container'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                  activeTab === tab.id
-                    ? 'bg-on-primary/20 text-on-primary'
-                    : 'bg-surface-container text-secondary'
+      {/* Clean Underline Tabs & Search Row */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-outline-variant/70">
+        <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`pb-2.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors inline-flex items-center gap-1.5 ${
+                  isActive
+                    ? 'border-primary text-primary'
+                    : 'border-transparent text-secondary hover:text-on-surface'
                 }`}
               >
-                {tab.count}
-              </span>
-            </button>
-          ))}
+                <span>{tab.label}</span>
+                <span className={`text-[11px] ${isActive ? 'text-primary/80' : 'text-outline'}`}>
+                  {tab.count}
+                </span>
+              </button>
+            )
+          })}
         </div>
 
-        {/* Search Input */}
-        <div className="relative w-full sm:w-64">
-          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-[16px]">
+        <div className="relative w-full sm:w-64 pb-2">
+          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 -mt-1 text-outline text-[16px]">
             search
           </span>
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter by role or company..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-outline-variant bg-surface-container-lowest focus:border-primary focus:ring-1 focus:ring-primary outline-hidden"
+            placeholder="Search role, company, or note..."
+            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-outline-variant/70 bg-surface-container-lowest focus:border-primary outline-hidden"
           />
         </div>
       </div>
 
-      {/* Applications List */}
+      {/* Applications Unified Expandable List */}
       {loading && applications.length === 0 ? (
-        <Card className="text-center py-12 text-on-surface-variant border border-outline-variant/60">
+        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/80 shadow-card text-center py-12 text-on-surface-variant">
           <span className="material-symbols-outlined text-[36px] text-primary animate-spin mb-2">
             progress_activity
           </span>
           <p className="text-xs">Synchronizing application records...</p>
-        </Card>
+        </div>
       ) : applications.length === 0 ? (
-        <Card className="text-center py-14 text-on-surface-variant border border-outline-variant/60 space-y-3">
+        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/80 shadow-card text-center py-14 px-6 text-on-surface-variant space-y-3">
           <div className="w-14 h-14 rounded-2xl bg-surface-container flex items-center justify-center mx-auto text-outline">
             <span className="material-symbols-outlined text-[32px]">send</span>
           </div>
           <div>
             <h3 className="text-base font-bold text-on-surface">No submitted applications yet</h3>
             <p className="text-xs text-secondary mt-1 max-w-sm mx-auto">
-              Explore open engineering opportunities and apply with your tailored resume variants to track real-time hiring progress here.
+              Explore open engineering opportunities and apply with your tailored resume variants to track progress here.
             </p>
           </div>
           <Link
@@ -417,12 +315,13 @@ export default function ApplicationsPage() {
             <span>Explore Open Roles</span>
             <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
           </Link>
-        </Card>
+        </div>
       ) : filteredApplications.length === 0 ? (
-        <Card className="text-center py-12 text-on-surface-variant border border-outline-variant/60 space-y-2">
+        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/80 shadow-card text-center py-12 px-6 text-on-surface-variant space-y-2">
           <p className="text-sm font-semibold text-on-surface">No applications match your filter</p>
           <p className="text-xs text-secondary">Try switching tabs or clearing your search query.</p>
           <button
+            type="button"
             onClick={() => {
               setActiveTab('ALL')
               setSearchQuery('')
@@ -431,9 +330,9 @@ export default function ApplicationsPage() {
           >
             Reset Filters
           </button>
-        </Card>
+        </div>
       ) : (
-        <div className="space-y-4">
+        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/80 shadow-card divide-y divide-outline-variant/60 overflow-hidden">
           {filteredApplications.map((app) => {
             const jobId = app.job?.id || app.jobId
             const jobTitle = app.job?.title || 'Engineering Role'
@@ -449,102 +348,147 @@ export default function ApplicationsPage() {
               : 'Recent'
 
             const uiStatus = toUIStatus(toBackendStatus(app.status))
-
             const isWithdrawn = uiStatus === 'Withdrawn'
             const isClosed = uiStatus === 'Rejected'
-
-            // Find matching resume
-            const matchedResume = resumes.find((r) => r.id === app.resumeId) || resumes[0]
+            const isExpanded = expandedIds.has(app.id)
+            const hasNote = Boolean(app.personalNote?.noteText)
+            const headingId = `application-${app.id}`
+            const resumeName = submittedResumeName(app, resumes)
 
             return (
-              <Card
-                key={app.id}
-                className="border border-outline-variant/70 shadow-card hover:border-primary/40 transition-all space-y-4 p-5"
-              >
-                {/* Top Row: Requisition Title, Company & Status */}
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-3 border-b border-outline-variant/50">
-                  <div className="space-y-1">
+              <div key={app.id} className="transition-colors">
+                {/* Compact Row */}
+                <div className="px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-surface-container-low/40 transition-colors">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="text-base font-bold text-on-surface">
-                        <Link to={`/jobs/${jobId}`} className="hover:text-primary transition-colors">
+                      <h2
+                        id={headingId}
+                        tabIndex={-1}
+                        ref={hash === `#${headingId}` ? focusApplication : undefined}
+                        className="scroll-mt-20 text-sm font-bold text-on-surface"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(app.id)}
+                          className="hover:text-primary transition-colors text-left"
+                        >
                           {jobTitle}
-                        </Link>
+                        </button>
                       </h2>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-surface-container text-secondary">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-secondary bg-surface-container px-1.5 py-0.5 rounded">
                         {workMode}
                       </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 text-xs text-on-surface-variant flex-wrap font-medium">
-                      <span className="font-semibold text-on-surface">{companyName}</span>
-                      <span>•</span>
-                      <span>{jobLocation}</span>
-                      <span>•</span>
-                      <span>Applied on <strong className="font-semibold text-on-surface">{appliedDate}</strong></span>
-                      {matchedResume && (
-                        <>
-                          <span>•</span>
-                          <span className="text-primary font-semibold flex items-center gap-1">
-                            <span className="material-symbols-outlined text-[14px]">description</span>
-                            {matchedResume.title}
-                          </span>
-                        </>
+                      {hasNote && (
+                        <span
+                          title={app.personalNote.noteText}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200/70 px-1.5 py-0.5 rounded"
+                        >
+                          <span className="material-symbols-outlined text-[12px]">sticky_note_2</span>
+                          Note
+                        </span>
                       )}
                     </div>
+
+                    <div className="flex items-center gap-x-2 gap-y-1 text-xs text-secondary flex-wrap">
+                      <span className="font-medium text-on-surface-variant">{companyName}</span>
+                      <span>·</span>
+                      <span>{jobLocation}</span>
+                      <span>·</span>
+                      <span>{appliedDate}</span>
+                      <span>·</span>
+                      <ResumePdfButton
+                        applicationId={app.id}
+                        fileName={resumeName}
+                        label={resumeName}
+                        className="text-primary hover:underline font-medium inline-flex items-center gap-1 break-all cursor-pointer disabled:opacity-50"
+                      />
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-3 shrink-0 justify-between md:justify-end">
                     <StatusBadge status={uiStatus} />
+                    <button
+                      type="button"
+                      onClick={() => toggleExpand(app.id)}
+                      aria-expanded={isExpanded}
+                      aria-label={isExpanded ? `Collapse ${jobTitle}` : `Expand ${jobTitle}`}
+                      className="w-8 h-8 rounded-lg hover:bg-surface-container text-secondary hover:text-on-surface flex items-center justify-center transition-colors"
+                    >
+                      <span
+                        className={`material-symbols-outlined text-[20px] transition-transform duration-200 ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      >
+                        expand_more
+                      </span>
+                    </button>
                   </div>
                 </div>
 
-                {/* Visual Hiring Progression Stepper */}
-                <ApplicationProgressStepper status={app.status} appliedDate={appliedDate} />
+                {/* Expanded Panel */}
+                {isExpanded && (
+                  <div className="px-5 py-5 bg-surface-container-low/35 border-t border-outline-variant/50 space-y-5">
+                    {/* Evaluation Breakdown */}
+                    {uiStatus === 'Evaluating' ? (
+                      <div className="flex items-center gap-2 text-xs text-amber-800">
+                        <span className="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
+                        <span className="font-medium">Calculating your match breakdown...</span>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary block">
+                          Match Breakdown
+                        </span>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                          <PillarScoreBar label="Skills Match" value={typeof app.skillsScore === 'number' ? app.skillsScore : 0} color="bg-primary" />
+                          <PillarScoreBar label="Experience Depth" value={typeof app.experienceScore === 'number' ? app.experienceScore : 0} color="bg-blue-600" />
+                          <PillarScoreBar label="Project Rigor" value={typeof app.projectScore === 'number' ? app.projectScore : 0} color="bg-purple-600" />
+                          <PillarScoreBar label="Code & Projects" value={typeof app.proofOfWorkScore === 'number' ? app.proofOfWorkScore : 0} color="bg-emerald-600" />
+                        </div>
+                      </div>
+                    )}
 
-                {/* Evaluation Breakdown */}
-                {uiStatus === 'Evaluating' ? (
-                  <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3 flex items-center gap-2.5 text-xs text-amber-900">
-                    <span className="material-symbols-outlined text-[16px] text-amber-700 animate-spin">progress_activity</span>
-                    <span className="font-medium">Calculating your match breakdown... This page will update automatically.</span>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-3">
-                    <PillarScoreBar label="Skills Match" value={typeof app.skillsScore === 'number' ? app.skillsScore : 0} color="bg-primary" />
-                    <PillarScoreBar label="Experience Depth" value={typeof app.experienceScore === 'number' ? app.experienceScore : 0} color="bg-blue-600" />
-                    <PillarScoreBar label="Project Rigor" value={typeof app.projectScore === 'number' ? app.projectScore : 0} color="bg-purple-600" />
-                    <PillarScoreBar label="Code & Projects" value={typeof app.proofOfWorkScore === 'number' ? app.proofOfWorkScore : 0} color="bg-emerald-600" />
+                    {/* Private Personal Notes */}
+                    <div className="pt-3 border-t border-outline-variant/50">
+                      <ApplicationPersonalNote
+                        applicationId={app.id}
+                        personalNote={app.personalNote}
+                        onSave={savePersonalNote}
+                      />
+                    </div>
+
+                    {/* Footer Actions */}
+                    <div className="pt-3 border-t border-outline-variant/50 flex items-center justify-between gap-3 flex-wrap text-xs">
+                      <Link
+                        to={`/jobs/${jobId}`}
+                        className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                      >
+                        <span>View Job Details</span>
+                        <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
+                      </Link>
+
+                      <div className="flex items-center gap-2">
+                        {!isWithdrawn && !isClosed && (
+                          <button
+                            type="button"
+                            onClick={() => setWithdrawingApp(app)}
+                            className="px-3 py-1.5 rounded-lg border border-outline-variant hover:border-red-300 hover:bg-red-50 text-secondary hover:text-red-700 font-semibold text-xs transition-colors inline-flex items-center gap-1"
+                          >
+                            <span className="material-symbols-outlined text-[14px]">cancel</span>
+                            Withdraw Application
+                          </button>
+                        )}
+
+                        {isWithdrawn && (
+                          <span className="text-[11px] text-secondary italic">
+                            Withdrawn: {app.withdrawalReason || 'Withdrawn by applicant'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 )}
-
-                {/* Actions Footer */}
-                <div className="pt-2 flex items-center justify-between gap-3 flex-wrap text-xs">
-                  <Link
-                    to={`/jobs/${jobId}`}
-                    className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
-                  >
-                    <span>View Job Details</span>
-                    <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-                  </Link>
-
-                  <div className="flex items-center gap-2">
-                    {!isWithdrawn && !isClosed && (
-                      <button
-                        onClick={() => setWithdrawingApp(app)}
-                        className="px-3 py-1.5 rounded-lg border border-outline-variant hover:border-red-300 hover:bg-red-50 text-secondary hover:text-red-700 font-semibold text-xs transition-colors flex items-center gap-1"
-                      >
-                        <span className="material-symbols-outlined text-[14px]">cancel</span>
-                        Withdraw Application
-                      </button>
-                    )}
-
-                    {isWithdrawn && (
-                      <span className="text-[11px] text-secondary italic">
-                        Withdrawn: {app.withdrawalReason || 'Withdrawn by applicant'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </Card>
+              </div>
             )
           })}
         </div>

@@ -1,6 +1,7 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../../store/authStore'
 import { getInitials } from '../../utils/format'
+import Icon from '../ui/Icon'
 
 const jobSeekerNav = [
   { path: '/dashboard',    label: 'Dashboard',          icon: 'grid_view' },
@@ -13,7 +14,6 @@ const jobSeekerNav = [
 const recruiterNav = [
   { path: '/recruiter/dashboard',  label: 'Dashboard',        icon: 'grid_view' },
   { path: '/recruiter/jobs',       label: 'Job Management',   icon: 'work' },
-  { path: '/recruiter/candidates', label: 'Candidates',       icon: 'group' },
   { path: '/recruiter/analytics',  label: 'Analytics',        icon: 'bar_chart' },
   { path: '/profile',              label: 'Profile',          icon: 'manage_accounts' },
 ]
@@ -35,7 +35,7 @@ export default function Sidebar({ onClose }) {
       {/* Logo */}
       <div className="h-16 px-5 flex items-center gap-3 border-b border-white/10 shrink-0">
         <div className="w-9 h-9 rounded-lg bg-[#e85d3f] shadow-sm flex items-center justify-center">
-          <span className="material-symbols-outlined text-on-primary text-[20px]">lens</span>
+          <Icon name="lens" size={23} />
         </div>
         <div className="flex flex-col">
           <span className="font-bold tracking-tight leading-tight text-sm">HireLens</span>
@@ -60,7 +60,7 @@ export default function Sidebar({ onClose }) {
               }`
             }
           >
-            <span className="material-symbols-outlined text-[19px] shrink-0">{icon}</span>
+            <Icon name={icon} size={19} />
             <span className="truncate">{label}</span>
           </NavLink>
         ))}
@@ -81,7 +81,7 @@ export default function Sidebar({ onClose }) {
             title="Sign out"
             className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
           >
-            <span className="material-symbols-outlined text-[16px]">logout</span>
+            <Icon name="logout" size={16} />
           </button>
         </div>
       </div>

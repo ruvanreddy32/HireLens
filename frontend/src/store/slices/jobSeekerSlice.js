@@ -12,18 +12,43 @@ try {
 
 // ─── Async Thunks ──────────────────────────────────────────────────────────
 
+const DEFAULT_PAGINATION = {
+  page: 1,
+  limit: 10,
+  total: 0,
+  totalPages: 0,
+  hasNextPage: false,
+  hasPrevPage: false,
+}
+
+export const fetchJobsPage = createAsyncThunk(
+  'jobSeeker/fetchJobsPage',
+  async (params = {}, { rejectWithValue }) => {
+    try {
+      const response = await api.getActiveJobs(params)
+      return {
+        items: Array.isArray(response?.items) ? response.items : [],
+        pagination: response?.pagination || DEFAULT_PAGINATION,
+      }
+    } catch (err) {
+      return rejectWithValue(err.message || 'Failed to load jobs')
+    }
+  }
+)
+
 export const fetchJobSeekerData = createAsyncThunk(
   'jobSeeker/fetchData',
   async (force, { rejectWithValue }) => {
     try {
-      const [jobsData, appsData, backendResumes] = await Promise.all([
-        api.getActiveJobs(),
+      const [jobsResponse, appsData, backendResumes] = await Promise.all([
+        api.getActiveJobs({ page: 1, limit: 10, sortBy: 'NEWEST' }),
         api.getMyApplications(),
         api.getResumes(),
       ])
 
       return {
-        activeJobs: Array.isArray(jobsData) ? jobsData : [],
+        activeJobs: Array.isArray(jobsResponse?.items) ? jobsResponse.items : [],
+        jobsPagination: jobsResponse?.pagination || DEFAULT_PAGINATION,
         applications: Array.isArray(appsData) ? appsData : [],
         backendResumes: Array.isArray(backendResumes) ? backendResumes : [],
       }
@@ -89,6 +114,18 @@ export const withdrawApplicationAsync = createAsyncThunk(
   }
 )
 
+export const savePersonalNoteAsync = createAsyncThunk(
+  'jobSeeker/savePersonalNoteAsync',
+  async ({ applicationId, noteText }, { rejectWithValue }) => {
+    try {
+      const saved = await api.setPersonalNote({ applicationId, noteText })
+      return { applicationId, personalNote: saved }
+    } catch (err) {
+      return rejectWithValue(err.message || 'Failed to save note')
+    }
+  }
+)
+
 export const deleteResumeAsync = createAsyncThunk(
   'jobSeeker/deleteResumeAsync',
   async (resumeId, { getState, rejectWithValue }) => {
@@ -124,6 +161,9 @@ export const setPrimaryResumeAsync = createAsyncThunk(
 const initialState = {
   resumes: [],
   activeJobs: [],
+  jobsPagination: DEFAULT_PAGINATION,
+  jobsLoading: false,
+  jobsRequestId: null,
   applications: [],
   loading: false,
   applyingJobId: null,
@@ -175,6 +215,30 @@ export const jobSeekerSlice = createSlice({
   },
 
   extraReducers: (builder) => {
+    // fetchJobsPage
+    builder.addCase(fetchJobsPage.pending, (state, action) => {
+      state.jobsLoading = true
+      state.jobsRequestId = action.meta.requestId
+      state.error = null
+    })
+    builder.addCase(fetchJobsPage.fulfilled, (state, action) => {
+      if (state.jobsRequestId && state.jobsRequestId !== action.meta.requestId) {
+        return
+      }
+      state.jobsLoading = false
+      state.jobsRequestId = null
+      state.activeJobs = action.payload.items
+      state.jobsPagination = action.payload.pagination
+    })
+    builder.addCase(fetchJobsPage.rejected, (state, action) => {
+      if (state.jobsRequestId && state.jobsRequestId !== action.meta.requestId) {
+        return
+      }
+      state.jobsLoading = false
+      state.jobsRequestId = null
+      state.error = action.payload || 'Failed to load jobs'
+    })
+
     // fetchJobSeekerData
     builder.addCase(fetchJobSeekerData.pending, (state) => {
       state.loading = true
@@ -184,6 +248,7 @@ export const jobSeekerSlice = createSlice({
       state.loading = false
       state.lastFetched = Date.now()
       state.activeJobs = action.payload.activeJobs
+      state.jobsPagination = action.payload.jobsPagination
       state.applications = action.payload.applications
 
       const applications = Array.isArray(action.payload.applications)
@@ -268,6 +333,18 @@ export const jobSeekerSlice = createSlice({
     })
     builder.addCase(withdrawApplicationAsync.rejected, (state, action) => {
       state.error = action.payload || 'Failed to withdraw application'
+    })
+
+    // savePersonalNoteAsync
+    builder.addCase(savePersonalNoteAsync.fulfilled, (state, action) => {
+      const { applicationId, personalNote } = action.payload
+      const app = state.applications.find((a) => a.id === applicationId)
+      if (app) {
+        app.personalNote = personalNote
+      }
+    })
+    builder.addCase(savePersonalNoteAsync.rejected, (state, action) => {
+      state.error = action.payload || 'Failed to save note'
     })
 
     // applyToJobAsync

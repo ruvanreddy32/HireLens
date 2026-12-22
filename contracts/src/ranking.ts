@@ -159,3 +159,62 @@ export function parseJobRanking(response: unknown): JobRankingResponse {
   }
   return parsed.data;
 }
+
+export const listJobCandidatesQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(10),
+  search: z.string().trim().max(100).optional(),
+  status: z
+    .enum(['PROCESSING', 'APPLIED', 'REVIEWING', 'SHORTLISTED', 'INTERVIEWING', 'REJECTED', 'WITHDRAWN'])
+    .optional(),
+  tier: matchTierSchema.optional(),
+});
+export type ListJobCandidatesQueryInput = z.infer<typeof listJobCandidatesQuerySchema>;
+
+export const paginatedJobCandidateRowSchema = z.object({
+  id: z.string(),
+  jobId: z.string(),
+  applicantId: z.string(),
+  applicantName: z.string(),
+  applicantEmail: z.string(),
+  status: z.enum(['PROCESSING', 'APPLIED', 'REVIEWING', 'SHORTLISTED', 'INTERVIEWING', 'REJECTED', 'WITHDRAWN']),
+  skillsScore: z.number(),
+  experienceScore: z.number(),
+  projectScore: z.number(),
+  proofOfWorkScore: z.number(),
+  evaluationStatus: rankingEvaluationStatusSchema,
+  failedSections: z.array(scoringSectionSchema),
+  matchScore: z.number().nullable(),
+  tier: matchTierSchema.nullable(),
+  rank: z.number().int().positive().nullable(),
+  createdAt: z.string(),
+});
+export type PaginatedJobCandidateRow = z.infer<typeof paginatedJobCandidateRowSchema>;
+
+export const jobCandidateStageCountsSchema = z.object({
+  all: z.number().int().nonnegative(),
+  APPLIED: z.number().int().nonnegative(),
+  PROCESSING: z.number().int().nonnegative(),
+  REVIEWING: z.number().int().nonnegative(),
+  SHORTLISTED: z.number().int().nonnegative(),
+  INTERVIEWING: z.number().int().nonnegative(),
+  REJECTED: z.number().int().nonnegative(),
+  WITHDRAWN: z.number().int().nonnegative(),
+});
+export type JobCandidateStageCounts = z.infer<typeof jobCandidateStageCountsSchema>;
+
+export const paginatedJobCandidatesResponseSchema = z.object({
+  items: z.array(paginatedJobCandidateRowSchema),
+  pagination: z.object({
+    page: z.number().int().min(1),
+    limit: z.number().int().min(1),
+    total: z.number().int().nonnegative(),
+    totalPages: z.number().int().nonnegative(),
+    hasNextPage: z.boolean(),
+    hasPrevPage: z.boolean(),
+  }),
+  stageCounts: jobCandidateStageCountsSchema,
+  rankingConfig: rankingConfigSchema,
+  effectiveWeights: effectiveWeightsSchema,
+});
+export type PaginatedJobCandidatesResponse = z.infer<typeof paginatedJobCandidatesResponseSchema>;
